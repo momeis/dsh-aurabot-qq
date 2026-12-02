@@ -18,7 +18,7 @@ const chat = (qq) => ({ kind: 'private', userId: qq, chatId: `private:${qq}` })
 const dayKey = (at) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const fact = (id, text, patch = {}) => ({ id, text, about: A, source: 'auto', chatId: chat(A).chatId, at: Date.now() - 1000, saidAt: Date.now() - 1000, importance: 0.8, ...patch })
 
-function setup(t, memory = {}) {
+function setup(t, memory = {}, fetchImpl) {
   const dir = mkdtempSync(join(tmpdir(), 'aurabot-memory-absorb-'))
   const previous = process.env.AURABOT_DATA_DIR
   process.env.AURABOT_DATA_DIR = dir
@@ -37,7 +37,7 @@ function setup(t, memory = {}) {
     deleteChatLog: (day) => { for (let i = rows.length - 1; i >= 0; i--) if (dayKey(rows[i].t) === day) rows.splice(i, 1) },
     groupNames: new Map(), speakersOf: () => [], forgetChatLog: () => 0,
   }
-  const make = () => createMemoryStore({ getConfig: () => cfg, dsh, hub, log })
+  const make = () => createMemoryStore({ getConfig: () => cfg, dsh, hub, log, fetchImpl })
   const mem = make()
   t.after(() => {
     if (previous === undefined) delete process.env.AURABOT_DATA_DIR
@@ -302,6 +302,149 @@ test('异步召回与自动注入也遵守门槛', async (t) => {
   assert.deepEqual(await s.mem.recallAsync('红茶相机', { where: chat(A).chatId, about: A }), [])
   assert.equal(await s.mem.recallHintAsync(chat(A), '红茶相机'), '')
   assert.deepEqual(s.mem.recalls()[0].hits, [])
+})
+
+test('较长的承接追问会用上一轮线索唤起对应记忆', (t) => {
+  const s = setup(t, { contextualRecall: true })
+  s.seed([fact('cat-checkup', '年糕不吃猫粮时要带去宠物医院检查')])
+  const hint = s.mem.recallHint(chat(OWNER), '后来到底怎么样了', '年糕最近总是不吃猫粮')
+  assert.match(hint, /宠物医院检查/)
+})
+
+test('试点线索样例只在追问、追结果或短承接时继承上一轮', (t) => {
+  const s = setup(t, { contextualRecall: true, recallMode: 'trigger' })
+  const previous = '年糕最近不吃猫粮，主人准备带她去看医生'
+  const cases = [
+    ['后来呢', true],
+    ['那之后有消息吗？', true],
+    ['这件事最后怎么样了', true],
+    ['怎样了，能告诉我吗', true],
+    ['嗯嗯', true],
+    ['然后我去做饭了', false],
+    ['后来我去做饭了', false],
+    ['换个话题，火锅太辣了', false],
+    ['不说这个了，讲讲电影', false],
+    ['今天好热', false],
+  ]
+  for (const [query, expected] of cases) {
+    assert.equal(Boolean(s.mem.recallContextText(query, previous)), expected, query)
+    assert.equal(s.mem.shouldAutoRecall(query), expected, query)
+  }
+})
+
+test('普通的「然后」叙述不会被误判为承接上一轮', (t) => {
+  const s = setup(t, { contextualRecall: true, recallMode: 'trigger' })
+  s.seed([fact('cat-checkup', '年糕不吃猫粮时要带去宠物医院检查')])
+  const query = '然后我去做饭了'
+  assert.equal(s.mem.recallContextText(query, '年糕最近总是不吃猫粮'), '')
+  assert.equal(s.mem.shouldAutoRecall(query), false)
+  assert.equal(s.mem.recallHint(chat(OWNER), query, '年糕最近总是不吃猫粮'), '')
+})
+
+test('明确换话题时，短消息不借用上一轮主题', (t) => {
+  const s = setup(t, { contextualRecall: true })
+  s.seed([fact('cat-treat', '年糕很喜欢吃冻干零食')])
+  const hint = s.mem.recallHint(chat(OWNER), '火锅真好吃', '年糕最近开始挑食')
+  assert.doesNotMatch(hint, /冻干零食/)
+})
+
+test('承接式召回不复用上一轮的忘记请求', (t) => {
+  const s = setup(t, { contextualRecall: true })
+  s.seed([fact('job-search', '朋友最近在找新工作')])
+  assert.equal(s.mem.recallContextText('嗯', '忘掉我最近在找新工作的事'), '')
+  assert.equal(s.mem.recallHint(chat(OWNER), '嗯', '忘掉我最近在找新工作的事'), '')
+})
+
+test('只靠上一轮线索注入的记忆不累计强化命中', (t) => {
+  const s = setup(t, { contextualRecall: true })
+  s.seed([fact('cat-checkup', '年糕不吃猫粮时要带去宠物医院检查', { hitDays: 2, hits: 0 })])
+  const hint = s.mem.recallHint(chat(OWNER), '后来怎么样了', '年糕最近总是不吃猫粮')
+  assert.match(hint, /宠物医院检查/)
+  const stored = s.state().items.find((item) => item.id === 'cat-checkup')
+  assert.equal(stored.hitDays, 2)
+  assert.equal(stored.hits, 0)
+})
+
+test('新话题标记优先于「嗯」等短确认语', (t) => {
+  const s = setup(t, { contextualRecall: true })
+  s.seed([fact('cat-treat', '年糕很喜欢吃冻干零食')])
+  const hint = s.mem.recallHint(chat(OWNER), '嗯，换个话题', '年糕最近开始挑食')
+  assert.doesNotMatch(hint, /冻干零食/)
+})
+
+test('试运行模式仍支持纯短确认语承接上一轮', (t) => {
+  const s = setup(t, { contextualRecall: true })
+  s.seed([fact('cat-checkup', '年糕不吃猫粮时要带去宠物医院检查')])
+  assert.match(s.mem.recallHint(chat(OWNER), '嗯', '年糕最近总是不吃猫粮'), /宠物医院检查/)
+})
+
+test('trigger 模式把明确的承接追问视为回忆线索', (t) => {
+  const s = setup(t, { recallMode: 'trigger', contextualRecall: true })
+  s.seed([fact('cat-checkup', '年糕不吃猫粮时要带去宠物医院检查')])
+  const hint = s.mem.recallHint(chat(OWNER), '那后来怎么样了', '年糕最近总是不吃猫粮')
+  assert.match(hint, /宠物医院检查/)
+})
+
+test('上下文线索回忆试运行默认关闭，旧配置行为保持不变', (t) => {
+  const s = setup(t, { recallMode: 'trigger' })
+  s.seed([fact('cat-checkup', '年糕不吃猫粮时要带去宠物医院检查')])
+  assert.equal(s.cfg.memory.contextualRecall, false)
+  const query = '后来到底怎么样了，能告诉我吗'
+  assert.equal(s.mem.recallHint(chat(OWNER), query, '年糕最近总是不吃猫粮'), '')
+  assert.equal(s.mem.recallContextText(query, '年糕最近总是不吃猫粮'), '')
+  assert.equal(s.mem.shouldAutoRecall(query), false)
+})
+
+test('群聊上下文补查只召回本轮说话人的记忆', (t) => {
+  const s = setup(t, { contextualRecall: true })
+  const group = { kind: 'group', chatId: 'group:77', groupId: '77' }
+  s.seed([
+    fact('friend-cat', '阿甲的猫咪小灰不吃猫粮，要带去宠物医院检查', { about: A, chatId: group.chatId }),
+    fact('owner-cat', '主人的猫咪小灰不吃猫粮，要带去宠物医院检查', { about: OWNER, chatId: group.chatId }),
+  ])
+  const hint = s.mem.recallHint(group, '那后来怎么样了', '小灰不吃猫粮，后来要带去宠物医院检查', '', [A])
+  assert.match(hint, /阿甲的猫咪小灰/)
+  assert.doesNotMatch(hint, /主人的猫咪小灰/)
+})
+
+test('真实 prompt 钩子用上下文线索触发召回', async (t) => {
+  const s = setup(t, { contextualRecall: true, recallMode: 'trigger' })
+  s.seed([fact('cat-checkup', '年糕不吃猫粮时要带去宠物医院检查', { about: OWNER, chatId: chat(OWNER).chatId })])
+  let prompt
+  memoryModule.setup({
+    config: () => s.cfg, dsh: s.dsh, log,
+    core: { hub: s.hub, http: { query: (req) => req.query || {}, body: async (req) => req.body || {} } },
+    context() {}, on: (name, fn) => { if (name === 'prompt') prompt = fn }, every() {}, tool() {}, route() {},
+  })
+  const content = [{ type: 'text', text: '后来到底怎么样了' }]
+  const result = await prompt(content, {
+    chat: chat(OWNER), queryText: '后来到底怎么样了', prevText: '年糕最近总是不吃猫粮',
+    sessionId: 'memory-context-hook', speakers: [OWNER],
+  })
+  assert.match(result[0].text, /宠物医院检查/)
+  assert.equal(result.at(-1), content[0])
+})
+
+test('承接式上下文会进入精排查询，并继续降低上下文候选分数', async (t) => {
+  let request
+  const s = setup(t, {
+    contextualRecall: true,
+    recallMode: 'trigger',
+    rerank: { enabled: true, baseUrl: 'http://localhost/v1', model: 'test-reranker' },
+  }, async (_, init) => {
+    request = JSON.parse(init.body)
+    return { ok: true, text: async () => JSON.stringify({ results: [
+      { index: 0, relevance_score: 0.9 },
+      { index: 1, relevance_score: 0.8 },
+    ] }) }
+  })
+  s.seed([
+    fact('cat-food', '年糕不吃猫粮时应该观察精神状态'),
+    fact('cat-vet', '年糕不吃猫粮时需要带去宠物医院检查'),
+  ])
+  await s.mem.recallHintAsync(chat(OWNER), '后来怎么样了', '年糕最近总是不吃猫粮')
+  assert.equal(request.query, '后来怎么样了\n上一轮主题：年糕最近总是不吃猫粮')
+  assert.equal(request.documents.length, 2)
 })
 
 test('来源统计兼容无 via / 单字符串 / 多来源，去重标签，已忘和停记不计', (t) => {

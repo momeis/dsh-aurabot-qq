@@ -201,6 +201,10 @@ export interface Events {
 /** 平台是工具；确认平台账号对应的 QQ 后，才能写入和读取同一份私聊记忆。 */
 export interface MemoryModule {
   [key: string]: any
+  /** 供聊天提示钩子使用的语义召回；上下文候选与当前问题分开评分。 */
+  recallVectorHits(query: string, previous?: string, options?: { respectForget?: boolean }): Promise<{ current: Array<{ id: string; similarity: number }>; context: Array<{ id: string; similarity: number }> }>
+  /** 当前查询是否按配置进入自动召回。 */
+  shouldAutoRecall(query: string): boolean
   /** 不再记住由 profiles[qq].noMemory 控制；主人始终返回 true。 */
   remembers(qq: string | number): boolean
   /** 从直接互动流水、QQ 好友和个人白名单识别是否有交集。 */

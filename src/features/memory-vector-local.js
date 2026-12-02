@@ -120,8 +120,12 @@ export function createLocalVectorIndex({ dataDir, indexDir = dataDir, log }) {
     return out
   }
 
+  async function queryVectors(texts) {
+    return embed(Array.isArray(texts) ? texts : [])
+  }
+
   async function queryVector(text) {
-    const [vec] = await embed([text])
+    const [vec] = await queryVectors([text])
     return vec
   }
 
@@ -231,6 +235,7 @@ export function createLocalVectorIndex({ dataDir, indexDir = dataDir, log }) {
     mode: 'local',
     embed,
     queryVector,
+    queryVectors,
     search,
     sync,
     validIds,

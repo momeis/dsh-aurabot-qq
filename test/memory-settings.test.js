@@ -7,13 +7,23 @@ import { join } from 'node:path'
 
 process.env.AURABOT_DATA_DIR = mkdtempSync(join(tmpdir(), 'aurabot-memory-settings-'))
 
-const { normalize } = await import('../src/core/config.js')
+const { normalize, mergeFromPanel, publicConfig } = await import('../src/core/config.js')
 const { createMemoryStore } = await import('../src/features/memory.js')
 
 const owner = '10000001'
 const log = { info () {}, warn () {}, debug () {} }
 const mk = (memory = {}) => normalize({ enabled: true, ownerQQ: owner, memory: { enabled: true, recallCount: 4, ...memory } })
 const store = (cfg) => createMemoryStore({ dsh: null, getConfig: () => cfg, hub: null, log })
+
+test('上下文召回试点对旧配置默认关闭，经过面板保存往返仍保留明确选择', () => {
+  const legacy = normalize({ memory: { recallMode: 'trigger' } })
+  assert.equal(legacy.memory.contextualRecall, false)
+  const roundTrip = mergeFromPanel(legacy, publicConfig(legacy))
+  assert.equal(roundTrip.memory.contextualRecall, false)
+  const enabled = mergeFromPanel(legacy, { memory: { contextualRecall: true } })
+  assert.equal(enabled.memory.contextualRecall, true)
+  assert.equal(normalize({ memory: { contextualRecall: 'yes' } }).memory.contextualRecall, false)
+})
 
 test('配置：常驻上限默认 1200、范围 200~4000；私人记忆优先默认开', () => {
   const c = normalize({})

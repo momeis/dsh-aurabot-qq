@@ -122,6 +122,36 @@ test('假向量补充宠物→猫、医院→护士，关键词仍可命中', as
   assert.equal(s.calls.length, count, '同一查询使用缓存')
 })
 
+test('批量查询按输入顺序返回，并缓存各自结果', async (t) => {
+  const s = setup(t)
+  const vector = s.index()
+  const before = s.calls.length
+  assert.deepEqual(await vector.queryVectors(['宠物', '医院', '宠物']), [[1, 0, 0], [0, 1, 0], [1, 0, 0]])
+  assert.equal(s.calls.length, before + 1, '两个不同查询合并为一次 embedding 请求')
+  assert.deepEqual(s.calls.at(-1).body.input, ['宠物', '医院'])
+  await vector.queryVectors(['医院', '宠物'])
+  assert.equal(s.calls.length, before + 1, '缓存命中不重复发请求')
+})
+
+test('并发批量查询会复用同一组进行中的向量请求', async (t) => {
+  let reply, calls = 0
+  const s = setup(t, (url, options) => {
+    calls++
+    return new Promise((resolve) => { reply = () => {
+      const input = JSON.parse(options.body).input
+      resolve({ ok: true, json: async () => ({ data: input.map((_, index) => ({ index, embedding: [1, 0, 0] })) }) })
+    } })
+  })
+  const vector = s.index()
+  const first = vector.queryVectors(['宠物', '医院'])
+  const second = vector.queryVectors(['宠物', '医院'])
+  assert.equal(calls, 1)
+  reply()
+  assert.deepEqual(await first, [[1, 0, 0], [1, 0, 0]])
+  assert.deepEqual(await second, [[1, 0, 0], [1, 0, 0]])
+  assert.equal(calls, 1)
+})
+
 test('向量补召回：宠物、太辣、医院上班；关闭向量时明确不命中', async (t) => {
   const fake = async (url, options) => {
     const body = JSON.parse(options.body)
@@ -402,6 +432,106 @@ test('自动回忆和 recall_memory 工具都使用向量，失败时保留关�
   s.cfg.memory.vector.enabled = false
   assert.equal(mem.stats().vector, 2, '关闭检索后仍显示已同步数量')
   assert.match((await tool.execute({ query: '杭州' })).message, /护士/)
+})
+
+test('承接式追问融合当前句与上一轮的语义候选，再按现有隐私范围过滤', async (t) => {
+  const s = setup(t, async (url, options) => {
+    const body = JSON.parse(options.body)
+    const vectorOf = (text) => /年糕|猫粮/.test(text) ? [1, 0, 0]
+      : /后来|结果/.test(text) ? [0, 0, 1]
+        : [0, 1, 0]
+    return { ok: true, json: async () => ({ data: body.input.map((text, index) => ({ index, embedding: vectorOf(text) })) }) }
+  })
+  s.cfg.memory.contextualRecall = true
+  const queried = []
+  let requests = 0
+  const fetchImpl = async (url, options) => {
+    requests++
+    queried.push(...JSON.parse(options.body).input)
+    return s.fake(url, options)
+  }
+  let prompt
+  const api = {
+    config: () => s.cfg, core: { hub: s.hub, http: {} }, log,
+    context() {}, on: (name, fn) => { if (name === 'prompt') prompt = fn }, every() {}, tool() {}, route() {},
+  }
+  const mem = memoryModule.setup(api, { fetchImpl })
+  mem.add({ text: '年糕不吃猫粮时要带去宠物医院检查', about: FRIEND, chatId: `private:${FRIEND}` })
+  mem.add({ text: '隔壁群里年糕不吃猫粮', about: FRIEND, chatId: `group:777` })
+  await mem.tick()
+
+  const chat = { kind: 'private', chatId: `private:${FRIEND}`, userId: FRIEND }
+  const before = requests
+  const injected = await prompt([{ type: 'text', text: '后来结果怎么样了' }], {
+    chat, queryText: '后来结果怎么样了', prevText: '年糕最近总是不吃猫粮', sessionId: 'memory-context-vector', speakers: [FRIEND],
+  })
+
+  assert.ok(queried.includes('后来结果怎么样了'))
+  assert.ok(queried.includes('年糕最近总是不吃猫粮'))
+  assert.equal(requests, before + 1, '当前追问与上一轮主题共用一次向量请求')
+  assert.match(injected[0].text, /宠物医院检查/)
+  assert.doesNotMatch(injected[0].text, /隔壁群/)
+  const separate = await mem.recallVectorHits('后来结果怎么样了', '年糕最近总是不吃猫粮')
+  assert.ok(separate.context.some((hit) => hit.similarity === 1), '上一轮语义分数应保留在 context 候选中，而不冒充当前追问分数')
+})
+
+test('上一轮向量候选生成后记忆被改写，不再按旧向量注入新内容', async (t) => {
+  const s = setup(t, async (url, options) => {
+    const body = JSON.parse(options.body)
+    const vectorOf = (text) => /年糕|猫粮/.test(text) ? [1, 0, 0]
+      : /后来|结果/.test(text) ? [0, 0, 1]
+        : [0, 1, 0]
+    return { ok: true, json: async () => ({ data: body.input.map((text, index) => ({ index, embedding: vectorOf(text) })) }) }
+  })
+  s.cfg.memory.contextualRecall = true
+  s.cfg.memory.recallMode = 'trigger'
+  const mem = memoryModule.setup({
+    config: () => s.cfg, core: { hub: s.hub, http: {} }, log,
+    context() {}, on() {}, every() {}, tool() {}, route() {},
+  }, { fetchImpl: s.fake })
+  const added = mem.add({ text: '年糕不吃猫粮时需要带去宠物医院检查', about: OWNER, chatId: 'private:' + OWNER })
+  await mem.tick()
+
+  const query = '后来结果怎么样了'
+  const previous = '年糕最近总是不吃猫粮'
+  const vectors = await mem.recallVectorHits(query, previous)
+  assert.ok(vectors.context.some((hit) => hit.id === added.id))
+  assert.equal(mem.update(added.id, { text: '阿花在杭州当护士' }).ok, true)
+
+  const hint = await mem.recallHintAsync(
+    { kind: 'private', userId: OWNER, chatId: 'private:' + OWNER },
+    query, previous, '', [OWNER], vectors.current, true, vectors.context,
+  )
+  assert.doesNotMatch(hint, /阿花在杭州当护士/)
+})
+
+test('承接式向量召回不把上一轮的忘记请求发送到 embedding 服务', async (t) => {
+  const s = setup(t)
+  s.cfg.memory.contextualRecall = true
+  const queried = []
+  const fetchImpl = async (url, options) => {
+    queried.push(...JSON.parse(options.body).input)
+    return s.fake(url, options)
+  }
+  const mem = s.store()
+  const text = '忘掉我最近在找新工作的事'
+  const hits = await mem.recallVectorHits('嗯', text, { respectForget: true })
+  assert.deepEqual(hits, { current: [], context: [] })
+  assert.ok(!queried.includes(text))
+  assert.equal(queried.length, 0)
+})
+
+test('向量开关运行时关闭后，承接式召回不发起批量请求', async (t) => {
+  const s = setup(t)
+  s.cfg.memory.contextualRecall = true
+  let requests = 0
+  const mem = memoryModule.setup({
+    config: () => s.cfg, dsh: null, core: { hub: s.hub, http: {} }, log,
+    context() {}, on() {}, every() {}, tool() {}, route() {},
+  }, { fetchImpl: async (...args) => { requests++; return s.fake(...args) } })
+  s.cfg.memory.vector.enabled = false
+  assert.deepEqual(await mem.recallVectorHits('后来呢', '年糕最近不吃猫粮'), { current: [], context: [] })
+  assert.equal(requests, 0)
 })
 
 test('服务地址误填完整 /embeddings 时自动去掉，不拼成双路径', async (t) => {

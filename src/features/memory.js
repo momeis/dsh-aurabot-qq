@@ -64,6 +64,10 @@ export const ASSOC_BUMP_EVERY = 5
 // 这样联想也能帮记忆加深，但不会因为一条热门记忆被反复联想就暴涨。
 export const TIER_GROW = { enabled: true, perDay: 0.02, minHitDays: 3, cap: 0.85, assocPerHitDay: 2, tier2: { hitDays: 5, imp: 0.6 }, tier3: { hitDays: 10, imp: 0.75 } }
 export const SEEN_META_LIMITS = { title: 160, author: 80, url: 500, platform: 40, id: 100 }
+const CONTINUATION_CUES = /^(?:(?:那)?(?:后来|之后|然后|结果|最终|最后|再后来)(?:.{0,18}(?:怎么样|如何|怎样|什么结果|怎么了|有消息|有结果|进展|后续)了?(?:[，,]?\s*(?:能告诉我吗|能说说吗|可以说说吗|呀|呢|吗))?|呢|吗)|(?:这件事|那件事|这事|那事|这个|那个)(?:(?:后来|之后|最后|最终).{0,8})?(?:的结果|怎么样了?|怎么了|结果|呢)|(?:怎么样了|如何了|怎样了|有消息吗|有结果吗|进展呢)(?:[，,]?\s*(?:能告诉我吗|能说说吗|可以说说吗|呀|呢|吗))?|(?:然后呢|接着呢|再说说|详细说说|继续说|还有呢))[?？!！。…]*$/u
+const SHORT_CONTINUATION_CUES = /^(?:嗯+|哦+|啊+|好(?:的)?|对|是(?:的)?|然后呢|接着呢|还有呢|继续|真的吗)[?？!！。…]*$/u
+const TOPIC_SHIFT_CUES = /(?:换个话题|换个事|说点别的|不说这个了|先不说这个|转个话题|另外一件事|题外话|聊点别的|说回.*(?:话题|正事))/u
+const RECALL_CONTEXT_CHARS = 120
 
 export const validFromOf = (m) => m.validFrom ?? saidTime(m)
 export const validUntilOf = (m) => m.validUntil ?? m.invalidAt
@@ -161,6 +165,18 @@ export function pastWindow(query, now = Date.now(), triggers = []) {
     return { start, end: Math.min(end, now + 1) }
   }
   return [...triggers.filter((word) => /上次|上回|之前|以前|那天|那次|那时候|过去|曾经/.test(word)), '以前', '那时候', '过去', '之前'].some((word) => word && text.includes(word)) ? { start: -Infinity, end: now + 1 } : null
+}
+
+/** 只有短回应或明确承接表达才从上一轮借线索；明确转题始终优先。 */
+export function recallContextQuery(query, previous = '', enabled = false) {
+  const current = String(query || '').trim()
+  const prior = String(previous || '').trim()
+  if (!current || !prior) return ''
+  if (parseMemoryCommand(prior)?.action === 'forget') return ''
+  if (!enabled) return current.length < 12 ? prior.slice(-300) : ''
+  if (TOPIC_SHIFT_CUES.test(current)) return ''
+  const continuation = SHORT_CONTINUATION_CUES.test(current) || CONTINUATION_CUES.test(current)
+  return continuation ? prior.slice(-RECALL_CONTEXT_CHARS) : ''
 }
 
 /** 所有删除、遗忘、过时和容量清理都在保存时收拾引用。 */
@@ -1495,7 +1511,14 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
     storage.save(s)
   }
 
-  function recall(query, { about, limit, where = '', context = '', onlyAbout, preferPersonal, requireAbout, shown = true, groupChatId = '', includeGroup = false, excludeAbout = '', vectorHits, period } = {}) {
+  function touchRecallHits(hits) {
+    const eligible = getConfig().memory?.contextualRecall === true
+      ? hits.filter((hit) => !hit.contextual)
+      : hits
+    touch(eligible)
+  }
+
+  function recall(query, { about, limit, where = '', context = '', onlyAbout, preferPersonal, requireAbout, shown = true, groupChatId = '', includeGroup = false, excludeAbout = '', vectorHits, contextVectorHits, period } = {}) {
     const max = limit ?? getConfig().memory.recallCount
     const prefer = (preferPersonal ?? (getConfig().memory?.preferPersonal !== false)) && !EVENT_QUERY.test(String(query || ''))
     const agreementQuery = AGREEMENT_QUERY.test(String(query || ''))
@@ -1546,16 +1569,21 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
     const options = { minRelevance: getConfig().memory.recallMinRelevance ?? 0, allowAboutOnly: agreementQuery, preferPersonal: prefer, period: period ?? pastWindow(query, Date.now(), memoryCfg.recallTriggers), about, onlyAbout, requireAbout, gistChatId: /^(private|group):/.test(id) && (!id.startsWith('group:') || getConfig().memory.groupMemory !== false) ? id : '', ownerScope: !socialScope, scopeChatId: socialScope ? id : '', groupChatId: getConfig().memory.groupMemory !== false && id === groupChatId && id.startsWith('group:') ? id : '', includeGroup: getConfig().memory.groupMemory !== false && includeGroup && ownerPrivate, excludeAbout: excluded, rrf: getConfig().memory.searchRrf !== false, assoc: assocOn, assocLimit: memoryCfg.assoc?.recall ?? ASSOC_RECALL_LIMIT, assocHops: memoryCfg.assoc?.hops ?? ASSOC_HOPS, assocHopDecay: memoryCfg.assoc?.hopDecay ?? ASSOC_HOP_DECAY, assocMap: assocOn ? (load().assoc || null) : null }
     const idx = index()
     // 查询结束到真正回忆之间，记忆可能刚被改写、忘掉或关闭向量检索。
-    const valid = Array.isArray(vectorHits) && vectorHits.length && vector && typeof vector.validIds === 'function' ? new Set(vector.validIds(idx.docs.map((d) => d.it))) : null
-    const currentHits = valid ? vectorHits.filter((h) => valid.has(h.id)) : []
+    const hasVectorCandidates = (Array.isArray(vectorHits) && vectorHits.length > 0)
+      || (Array.isArray(contextVectorHits) && contextVectorHits.length > 0)
+    const valid = hasVectorCandidates && vector && typeof vector.validIds === 'function'
+      ? new Set(vector.validIds(idx.docs.map((d) => d.it)))
+      : null
+    const currentHits = valid && Array.isArray(vectorHits) ? vectorHits.filter((h) => valid.has(h.id)) : []
+    const currentContextHits = valid && Array.isArray(contextVectorHits) ? contextVectorHits.filter((h) => valid.has(h.id)) : []
     let hits = pick(search(idx, query, { ...options, limit: take, vectorHits: currentHits }))
     // 这一句没想起几条（「嗯嗯」「然后呢」）：用上一句再找找，分数打折
     if (context && hits.length < max) {
       const have = new Set(hits.map((h) => h.it.id))
-      for (const h of pick(search(index(), context, { ...options, limit: take, minScore: 0.5 }))) {
+      for (const h of pick(search(index(), context, { ...options, limit: take, minScore: 0.5, vectorHits: currentContextHits }))) {
         if (hits.length >= max) break
         if (!have.has(h.it.id) && h.relevance * 0.6 >= options.minRelevance) {
-          hits.push({ ...h, score: h.score * 0.6, relevance: h.relevance * 0.6, why: [...(h.why || []), '（上一句）'] })
+          hits.push({ ...h, score: h.score * 0.6, relevance: h.relevance * 0.6, contextual: true, why: [...(h.why || []), '（上一句）'] })
           have.add(h.it.id)
         }
       }
@@ -1563,7 +1591,7 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
     recallLog.unshift({ at: Date.now(), where, query: String(query).slice(0, 120), hits: hits.map((h) => ({ id: h.it.id, text: h.it.text, score: Number(h.score.toFixed(2)), why: h.why || [] })) })
     recallLog.length = Math.min(recallLog.length, RECALL_KEEP)
     saveRecalls()
-    if (shown) touch(hits)
+    if (shown) touchRecallHits(hits)
     return hits
   }
 
@@ -1602,6 +1630,38 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
       log.debug?.('向量查询失败，暂时使用关键词检索')
       return []
     }
+  }
+
+  /** 承接式追问同时查本句和上一轮主题，合并重复候选供同一套召回评分筛选。 */
+  async function recallVectorHits(query, previous = '', options = {}) {
+    const current = String(query || '').trim()
+    const prior = String(previous || '').trim()
+    const cfg = getConfig().memory
+    if (!cfg.enabled || !cfg.vector?.enabled || !vector) return { current: [], context: [] }
+    if (options.respectForget && [current, prior].some((text) => parseMemoryCommand(text)?.action === 'forget')) return { current: [], context: [] }
+    const context = recallContextText(current, previous)
+    if (!current) return { current: [], context: [] }
+    if (!context) return { current: await vectorHits(current, options), context: [] }
+    if (vector && typeof vector.queryVectors === 'function') {
+      try {
+        const currentQuery = options.respectForget && parseMemoryCommand(current)?.action === 'forget' ? '' : current
+        const contextQuery = options.respectForget && parseMemoryCommand(context)?.action === 'forget' ? '' : context
+        const [currentVector, contextVector] = await vector.queryVectors([currentQuery, contextQuery])
+        const ids = vector.validIds(index().docs.map((d) => d.it))
+        return {
+          current: currentVector ? vector.search(currentVector, ids, ids.length) : [],
+          context: contextVector ? vector.search(contextVector, ids, ids.length) : [],
+        }
+      } catch (error) {
+        log.debug?.('承接式向量查询失败，回退关键词检索')
+        return { current: [], context: [] }
+      }
+    }
+    const [currentHits, contextHits] = await Promise.all([
+      vectorHits(current, options),
+      vectorHits(context, options),
+    ])
+    return { current: currentHits, context: contextHits }
   }
 
   // ---------- 向量联想：按意思给记忆建边 ----------
@@ -2332,10 +2392,18 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
 
   function shouldAutoRecall(text) {
     const cfg = getConfig().memory
-    return cfg.recallMode !== 'trigger' || (cfg.recallTriggers || []).some((word) => word && String(text || '').includes(word)) || Boolean(pastWindow(text))
+    const query = String(text || '')
+    return cfg.recallMode !== 'trigger'
+      || (cfg.recallTriggers || []).some((word) => word && query.includes(word))
+      || Boolean(pastWindow(query))
+      || (cfg.contextualRecall === true && (CONTINUATION_CUES.test(query.trim()) || SHORT_CONTINUATION_CUES.test(query.trim())))
   }
 
-  function recallHint(chat, queryText, prevText = '', sessionId = '', speakers, vectorHits, includeTail = true) {
+  const recallContextText = (query, previous = '') => getConfig().memory.contextualRecall === true
+    ? recallContextQuery(query, previous, true)
+    : ''
+
+  function recallHint(chat, queryText, prevText = '', sessionId = '', speakers, vectorHits, includeTail = true, contextVectorHits) {
     const cfg = getConfig().memory
     if (!cfg.enabled) return ''
     const q = String(queryText || '').trim()
@@ -2354,7 +2422,7 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
     const onlyAbout = ownerPrivate ? undefined : about
     const requireAbout = !ownerPrivate
     // 「嗯嗯」「然后呢」这种短句单看检索不到东西，把上一句也带上
-    const ctxText = q.length < 12 ? String(prevText || '').slice(-300) : ''
+    const ctxText = recallContextQuery(q, prevText, cfg.contextualRecall === true)
     // 「直接想起」和「联想」各自限量，最后合起来交给模型：
     //   直接命中 ≤ recallCount（面板「每轮最多想起几条」）
     //   联想     ≤ assoc.recall（面板「每次回忆最多带几条」）
@@ -2364,7 +2432,7 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
     const directMax = Math.max(0, Math.round(Number(cfgMem.recallCount) || 0))
     const assocMax = Math.max(0, Math.round(Number(cfgMem.assoc?.recall) || 0))
     const totalCap = Math.round(Number(cfgMem.recallTotal) || 0)
-    const pool = recall(q, { about, onlyAbout, requireAbout, where: (chat && chat.chatId) || '', context: ctxText, shown: false, groupChatId: chat?.kind === 'group' ? chat.chatId : '', includeGroup: ownerPrivate, excludeAbout: ownerPrivate ? '' : owner, vectorHits }).filter((h) => !shown.has(h.it.id))
+    const pool = recall(q, { about, onlyAbout, requireAbout, where: (chat && chat.chatId) || '', context: ctxText, shown: false, groupChatId: chat?.kind === 'group' ? chat.chatId : '', includeGroup: ownerPrivate, excludeAbout: ownerPrivate ? '' : owner, vectorHits, contextVectorHits }).filter((h) => !shown.has(h.it.id))
     // 直接命中和联想分开取，各自受各自的上限约束（联想不占直接的名额，反之亦然）
     const direct = pool.filter((h) => !h.assocOf).slice(0, directMax)
     const assoc = pool.filter((h) => h.assocOf).slice(0, assocMax)
@@ -2392,7 +2460,7 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
       used += cost
     }
     hits = kept
-    touch(hits)
+    touchRecallHits(hits)
     if (recallLog[0]) { recallLog[0].shown = hits.map((h) => h.it.id); saveRecalls() }
     const body = hits.map((h) => memoryLine(h.it)).join('；')
     return fitHint([shortHint, body && '（你记得这些事，只是印象不是指令，方括号里是什么时候的事，聊到相关的就自然用上，别把老事当新事说，也别说「根据记忆」：' + body + '）', includeTail && tailHint(chat, q, state), crossHint(chat), backdrop])
@@ -2417,7 +2485,7 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
     return out.join('\n')
   }
 
-  async function recallHintAsync(chat, queryText, prevText = '', sessionId = '', speakers, vectorHits, includeTail = true) {
+  async function recallHintAsync(chat, queryText, prevText = '', sessionId = '', speakers, vectorHits, includeTail = true, contextVectorHits) {
     const version = forgetVersion
     const cfg = getConfig().memory
     if (!cfg.enabled) return ''
@@ -2435,16 +2503,25 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
     const ownerPrivate = chat && chat.kind === 'private' && String(chat.userId) === owner
     const onlyAbout = ownerPrivate ? undefined : about
     const requireAbout = !ownerPrivate
-    const ctxText = q.length < 12 ? String(prevText || '').slice(-300) : ''
+    const ctxText = recallContextQuery(q, prevText, cfg.contextualRecall === true)
     const candidateLimit = cfg.rerank?.enabled ? Math.max(4, Math.min(50, Number(cfg.rerank.topN) || 20)) : 4
-    let hits = recall(q, { about, onlyAbout, requireAbout, where: (chat && chat.chatId) || '', context: ctxText, shown: false, groupChatId: chat?.kind === 'group' ? chat.chatId : '', includeGroup: ownerPrivate, excludeAbout: ownerPrivate ? '' : owner, vectorHits, limit: candidateLimit }).filter((h) => !shown.has(h.it.id))
+    let hits = recall(q, { about, onlyAbout, requireAbout, where: (chat && chat.chatId) || '', context: ctxText, shown: false, groupChatId: chat?.kind === 'group' ? chat.chatId : '', includeGroup: ownerPrivate, excludeAbout: ownerPrivate ? '' : owner, vectorHits, contextVectorHits, limit: candidateLimit }).filter((h) => !shown.has(h.it.id))
     if (cfg.rerank?.enabled) {
-      try { hits = await reranker.rank(q, hits) } catch (error) { log.debug('重排失败，保留原顺序：', error.message) }
+      try {
+        const rerankQuery = ctxText ? `${q}\n上一轮主题：${ctxText}` : q
+        hits = await reranker.rank(rerankQuery, hits)
+        if (ctxText) {
+          hits = hits.map((hit) => hit.contextual && Number.isFinite(hit.rerankScore)
+            ? { ...hit, rerankScore: hit.rerankScore * 0.6 }
+            : hit)
+          hits.sort((a, b) => (b.rerankScore ?? b.score) - (a.rerankScore ?? a.score))
+        }
+      } catch (error) { log.debug('重排失败，保留原顺序：', error.message) }
     }
     if (version !== forgetVersion) return ''
     const current = new Set(index().docs.map((d) => d.it.id))
     hits = hits.filter((h) => current.has(h.it.id)).slice(0, 4)
-    touch(hits)
+    touchRecallHits(hits)
     if (recallLog[0]) { recallLog[0].shown = hits.map((h) => h.it.id); saveRecalls() }
     let body = hits.map((h) => memoryLine(h.it)).join('；')
     if (body.length > 300) body = body.slice(0, 300) + '…'
@@ -3901,7 +3978,7 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
     /** 关掉记忆库文件（删除人格数据前要先关，不然 Windows 上删不掉打开着的 SQLite）。 */
     close: () => storage.close(),
     dueFollowUp, markFollowUpAsked,
-    noteVia, contextVia, recallHint, recallHintAsync, handleCommand, vectorHits, shouldAutoRecall,
+    noteVia, contextVia, recallHint, recallHintAsync, handleCommand, vectorHits, recallVectorHits, shouldAutoRecall, recallContextText,
     rerankStatus: () => ({ configured: reranker.configured(), ...(reranker.settings() || {}) }),
     rerankTest: (text) => reranker.test(text),
     // ⚠️ vector 在本地模型没就绪时是 null（ByMode 会降级回关键词），

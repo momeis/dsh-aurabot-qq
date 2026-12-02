@@ -220,24 +220,54 @@ export function createVectorIndex({ getConfig, log, fetchImpl = globalThis.fetch
     return request(texts, SYNC_TIMEOUT)
   }
 
-  async function queryVector(text) {
+  async function queryVectors(texts) {
     const c = prepare()
-    const q = String(text || '').trim()
-    if (!c || !q) return null
-    const saved = cache.get(q)
-    if (saved && Date.now() - saved.at < CACHE_TTL && validVector(saved.vec, data.dims)) return saved.vec
-    if (saved) cache.delete(q)
-    if (pending.has(q)) return pending.get(q)
-    const task = (async () => {
-      const [vec] = await request([q], c.queryTimeoutMs)
-      if (!vec || !current(c)) return null
-      cache.delete(q)
-      cache.set(q, { at: Date.now(), vec })
-      if (cache.size > 100) cache.delete(cache.keys().next().value)
-      return vec
-    })()
-    pending.set(q, task)
-    try { return await task } finally { if (pending.get(q) === task) pending.delete(q) }
+    const queries = Array.isArray(texts) ? texts.map((text) => String(text || '').trim()) : []
+    if (!c) return queries.map(() => null)
+    if (!queries.length) return []
+    const unique = [...new Set(queries.filter(Boolean))]
+    const values = new Map()
+    const misses = []
+    for (const q of unique) {
+      const saved = cache.get(q)
+      if (saved && Date.now() - saved.at < CACHE_TTL && validVector(saved.vec, data.dims)) values.set(q, Promise.resolve(saved.vec))
+      else {
+        if (saved) cache.delete(q)
+        if (pending.has(q)) values.set(q, pending.get(q))
+        else misses.push(q)
+      }
+    }
+    if (misses.length) {
+      const task = (async () => {
+        const vectors = await request(misses, c.queryTimeoutMs)
+        if (!current(c)) return new Map(misses.map((q) => [q, null]))
+        const resolved = new Map(misses.map((q, i) => [q, vectors[i] || null]))
+        for (const [q, vec] of resolved) {
+          if (!vec) continue
+          cache.delete(q)
+          cache.set(q, { at: Date.now(), vec })
+          if (cache.size > 100) cache.delete(cache.keys().next().value)
+        }
+        return resolved
+      })()
+      for (const q of misses) {
+        const one = task.then((resolved) => resolved.get(q) || null)
+        pending.set(q, one)
+        values.set(q, one)
+      }
+      task.then(() => {
+        for (const q of misses) if (pending.get(q) === values.get(q)) pending.delete(q)
+      }, () => {
+        for (const q of misses) if (pending.get(q) === values.get(q)) pending.delete(q)
+      })
+    }
+    const resolved = new Map(await Promise.all([...values].map(async ([q, promise]) => [q, await promise])))
+    return queries.map((q) => resolved.get(q) || null)
+  }
+
+  async function queryVector(text) {
+    const [vec] = await queryVectors([text])
+    return vec ?? null
   }
 
   // 文字与向量的摘要用于校验，两个文件写到一半就中断时不会误认成有效的旧向量。
@@ -380,7 +410,7 @@ export function createVectorIndex({ getConfig, log, fetchImpl = globalThis.fetch
     return true
   }
 
-  return { embed, queryVector, search, sync, validIds, count, status, test, reset }
+  return { embed, queryVector, queryVectors, search, sync, validIds, count, status, test, reset }
 }
 
 /**
