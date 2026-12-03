@@ -1386,6 +1386,13 @@ export function apply(ctx) {
       count: pu?.state?.().count ?? 0,
       carrier: ext.carrier === 'pet' ? 'pet' : 'qq',
       petFallbackToQQ: ext.petFallbackToQQ !== false,
+      proactiveRecall: {
+        enabled: ext.proactiveRecallEnabled === true,
+        windowHours: Number.isFinite(ext.proactiveRecallWindowHours) ? Math.max(1, Math.min(24, Math.round(ext.proactiveRecallWindowHours))) : 6,
+        minAgeDays: Number.isFinite(ext.proactiveRecallMinAgeDays) ? Math.max(7, Math.min(3650, Math.round(ext.proactiveRecallMinAgeDays))) : 30,
+        minSimilarity: Number.isFinite(ext.proactiveRecallMinSimilarity) ? Math.max(0.55, Math.min(0.95, ext.proactiveRecallMinSimilarity)) : 0.65,
+        cooldownDays: Number.isFinite(ext.proactiveRecallCooldownDays) ? Math.max(1, Math.min(30, Math.round(ext.proactiveRecallCooldownDays))) : 3,
+      },
       pacing: ['conservative', 'default', 'active'].includes(ext.pacing) ? ext.pacing : 'default',
       scoringModel: ext.scoringModel && ext.scoringModel.provider && ext.scoringModel.model
         ? { provider: ext.scoringModel.provider, model: ext.scoringModel.model, reasoningEffort: ext.scoringModel.reasoningEffort || '' }
@@ -1583,6 +1590,17 @@ export function apply(ctx) {
     if (typeof b.nudge === 'boolean') extPatch.nudge = b.nudge
     if (b.carrier === 'qq' || b.carrier === 'pet') extPatch.carrier = b.carrier
     if (typeof b.petFallbackToQQ === 'boolean') extPatch.petFallbackToQQ = b.petFallbackToQQ
+    if (typeof b.proactiveRecallEnabled === 'boolean') extPatch.proactiveRecallEnabled = b.proactiveRecallEnabled
+    for (const [key, min, max] of [
+      ['proactiveRecallWindowHours', 1, 24],
+      ['proactiveRecallMinAgeDays', 7, 3650],
+      ['proactiveRecallCooldownDays', 1, 30],
+    ]) {
+      if (Number.isFinite(b[key])) extPatch[key] = Math.max(min, Math.min(max, Math.round(b[key])))
+    }
+    if (Number.isFinite(b.proactiveRecallMinSimilarity)) {
+      extPatch.proactiveRecallMinSimilarity = Math.max(0.55, Math.min(0.95, b.proactiveRecallMinSimilarity))
+    }
     if (['conservative', 'default', 'active'].includes(b.pacing)) extPatch.pacing = b.pacing
     // 素材打分模型：与「按聊天选模型」同款结构校验（provider+model 都有才算数；传空对象/坏值 = 清除）
     if (b.scoringModel !== undefined) extPatch.scoringModel = normalizeSelection(b.scoringModel) || {}

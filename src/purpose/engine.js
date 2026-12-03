@@ -239,9 +239,10 @@ function normalizeHistoryEntry(raw) {
   if (!isPlainObject(raw)) return null;
   const at = Number(raw.at) || 0;
   if (!at) return null;
+  const outcome = String(raw.outcome ?? '').slice(0, 20);
   return {
     at,
-    outcome: String(raw.outcome ?? '').slice(0, 20),
+    outcome,
     kind: String(raw.kind ?? '').slice(0, 20),
     need: PURPOSE_NEEDS.includes(raw.need) ? raw.need : '',
     action: String(raw.action ?? '').slice(0, 20),
@@ -250,6 +251,8 @@ function normalizeHistoryEntry(raw) {
     text: clip(raw.text, 200),
     planned: clip(raw.planned, 120),
     sourceId: clip(raw.sourceId, 80),
+    proactiveRecallId: outcome === 'sent' ? clip(raw.proactiveRecallId, 80) : '',
+    recallSimilarity: Number.isFinite(Number(raw.recallSimilarity)) ? clamp01(raw.recallSimilarity, 0) : null,
     goalId: String(raw.goalId ?? '').slice(0, 24),
     goalOwner: GOAL_OWNERS.includes(raw.goalOwner) ? raw.goalOwner : '',
     confidence: Number.isFinite(Number(raw.confidence)) ? clamp01(raw.confidence, 0) : null,
@@ -542,6 +545,8 @@ export function applyPurposeOutcome(state, {
   text = '',
   memo = null,
   planned = null,
+  recallSimilarity = null,
+  recallUsed = false,
   random = Math.random,
 } = {}) {
   ensurePurposeDay(state, now);
@@ -624,6 +629,10 @@ export function applyPurposeOutcome(state, {
     text: state.lastText,
     planned: clip(planned?.text || '', 120),
     sourceId: clip(planned?.sourceId || '', 80),
+    proactiveRecallId: state.lastOutcome === 'sent' && recallUsed ? clip(planned?.proactiveRecallId || '', 80) : '',
+    recallSimilarity: state.lastOutcome === 'sent' && recallUsed && Number.isFinite(Number(recallSimilarity))
+      ? clamp01(recallSimilarity, 0)
+      : null,
     goalId,
     goalOwner: goal?.owner || planned?.goalOwner || '',
     confidence: goal?.confidence ?? planned?.confidence ?? null,
@@ -823,7 +832,9 @@ export function collectMaterials({
   // ④ 记忆卡：近期/高重要度/高情绪的经历，给她「想起一件事」的材料。
   const memoryWindowStart = now - 30 * DAY;
   const memories = [];
-  for (const record of Array.isArray(memoryRecords) ? memoryRecords : []) {
+  const records = Array.isArray(memoryRecords) ? memoryRecords : [];
+  const recalled = records.find((record) => record?.proactiveRecall === true);
+  for (const record of records) {
     if (!record || typeof record !== 'object') continue;
     const rawAt = Number(record.lastSeenAt ?? record.createdAt ?? 0);
     const at = Number.isFinite(rawAt) && rawAt > 0
@@ -832,10 +843,10 @@ export function collectMaterials({
     if (!Number.isFinite(at)) continue;
     // 钉住/锚点/初次相遇是「人格与记忆卡」的骨架：即使超过 30 天也要能成为动机素材。
     const salient = Boolean(record.pinned || record.anchor || record.isInitial || record.firstMet);
-    if (at < memoryWindowStart && !salient) continue;
+    if (at < memoryWindowStart && !salient && record.proactiveRecall !== true) continue;
     const importance = Number(record.importance) || 0;
     const emotional = Number(record.emotional) || 0;
-    if (!(salient || importance >= 35 || emotional >= 6)) continue;
+    if (!(salient || importance >= 35 || emotional >= 6 || record.proactiveRecall === true)) continue;
     const text = clip(`${record.title ? `${record.title}：` : ''}${record.text ?? ''}`, 220);
     if (!text) continue;
     memories.push({
@@ -845,14 +856,23 @@ export function collectMaterials({
       at: at || now,
       who: '记忆',
       text,
-      meta: { importance, emotional, pinned: Boolean(record.pinned), anchor: Boolean(record.anchor), initial: Boolean(record.isInitial) },
-      weight: importance / 100 + emotional / 20 + (salient ? 0.5 : 0),
+      meta: {
+        importance, emotional, pinned: Boolean(record.pinned), anchor: Boolean(record.anchor), initial: Boolean(record.isInitial),
+        proactiveRecall: record.proactiveRecall === true,
+        recallSimilarity: record.proactiveRecall === true ? clamp01(record.recallSimilarity, 0) : null,
+      },
+      proactiveRecall: record.proactiveRecall === true,
+      weight: importance / 100 + emotional / 20 + (salient ? 0.5 : 0) + (record.proactiveRecall === true ? 1 : 0),
     });
   }
-  memories.sort((a, b) => b.weight - a.weight || b.at - a.at);
-  for (const item of memories.slice(0, 8)) {
+  memories.sort((a, b) => Number(b.proactiveRecall) - Number(a.proactiveRecall) || b.weight - a.weight || b.at - a.at);
+  for (const item of memories.filter((m) => !m.proactiveRecall).slice(0, recalled ? 7 : 8)) {
     push(item);
     stats.memory += 1;
+  }
+  if (recalled) {
+    const item = memories.find((m) => m.proactiveRecall);
+    if (item) { push(item); stats.memory += 1; }
   }
 
   // ⑤ 她自己的「活跃话题 / 没说出口的话」：最像人心里惦记着的东西。
@@ -900,7 +920,15 @@ export function collectMaterials({
     if (ra !== rb) return ra - rb;
     return b.at - a.at;
   });
-  const limited = items.slice(0, Math.max(6, Number(config.maxMaterials) || 36));
+  const limit = Math.max(6, Number(config.maxMaterials) || 36);
+  let limited = items.slice(0, limit);
+  const recalledItem = items.find((item) => item.meta?.proactiveRecall);
+  if (recalledItem && !limited.includes(recalledItem)) {
+    limited = [...items.slice(0, limit - 1), recalledItem].sort((a, b) => {
+      const ra = rank[a.kind] ?? 9, rb = rank[b.kind] ?? 9;
+      return ra - rb || b.at - a.at;
+    });
+  }
   return { items: limited, stats: { ...stats, total: items.length, included: limited.length, windowStart } };
 }
 
@@ -1470,6 +1498,7 @@ function normalizeGoal(raw, now = Date.now()) {
     intent,
     evidence: (Array.isArray(raw.evidence) ? raw.evidence : []).slice(-4).map((e) => ({
       id: String(e?.id ?? '').slice(0, 80),
+      ...(e?.proactiveRecallId ? { proactiveRecallId: String(e.proactiveRecallId).slice(0, 80) } : {}),
       text: clip(e?.text ?? '', 120),
       source: String(e?.source ?? '').slice(0, 12),
       at: Number(e?.at) || 0,
@@ -1585,6 +1614,9 @@ function hypothesesForEvent(event, { drives, now, lastMasterAt, hoursSinceMaster
   const emotion = appraiseMaterial({ material: event.material, need: event.domain, now, lastMasterAt });
   const evidence = [{
     id: String(event.material?.id ?? '').slice(0, 80),
+    ...(event.material?.meta?.proactiveRecall
+      ? { proactiveRecallId: String(event.material.id || '').replace(/^mem:/, '').slice(0, 80) }
+      : {}),
     text: clip(event.material?.text || event.material?.title || '', 120),
     source: String(event.material?.source ?? '').slice(0, 12),
     at: Number(event.material?.at) || now,
@@ -1747,7 +1779,16 @@ function mergeGoal(goals, incoming, { fresh = true } = {}) {
   existing.expiresAt = Math.max(existing.expiresAt || 0, incoming.expiresAt || 0);
   // 同一批旧素材每次 tick 都还在窗口里：只看一眼，不再抬置信度/ sightings。
   // 否则「看过一次插件视频」会在每轮被动 +0.02，最后变成永久欲望。
-  if (!fresh) return goals;
+  if (!fresh) {
+    // 主动回想可能重新带入已用于普通目标的同一条记忆；只补回冷却标记，不算新证据。
+    const recalled = (incoming.evidence || []).filter((e) => e?.proactiveRecallId);
+    for (const evidence of recalled) {
+      const index = (existing.evidence || []).findIndex((e) => e?.id === evidence.id);
+      if (index >= 0) existing.evidence[index] = { ...existing.evidence[index], proactiveRecallId: evidence.proactiveRecallId };
+      else existing.evidence = [...(existing.evidence || []), evidence].slice(-4);
+    }
+    return goals;
+  }
   existing.sightings = Math.min(99, (Number(existing.sightings) || 1) + 1);
   existing.evidence = [...(existing.evidence ?? []), ...(incoming.evidence ?? [])]
     .filter((e, i, arr) => e && e.id && arr.findIndex((x) => x?.id === e.id) === i)
@@ -1943,6 +1984,8 @@ export function formGoalHypotheses({
 /** 目标 → 选目的用的候选（保留归属/置信度/风险，提示词会显示）。 */
 export function goalToCandidate(goal) {
   if (!goal) return null;
+  const recalledEvidence = (Array.isArray(goal.evidence) ? goal.evidence : [])
+    .find((e) => e?.proactiveRecallId);
   return {
     id: goal.id,
     goalId: goal.id,
@@ -1959,6 +2002,7 @@ export function goalToCandidate(goal) {
     text: goal.intent,
     source: 'goal',
     sourceId: goal.id,
+    proactiveRecallId: recalledEvidence ? String(recalledEvidence.proactiveRecallId).slice(0, 80) : '',
     at: goal.lastSeenAt,
     evidence: goal.evidence?.[0]?.text || '',
     nextStep: goal.nextStep,
@@ -2062,6 +2106,7 @@ export function minePurposeSeeds({
       text: clean,
       source: material?.source || '',
       sourceId: material?.id || '',
+      proactiveRecallId: material?.meta?.proactiveRecall ? String(material.id || '').replace(/^mem:/, '') : '',
       at: Number(material?.at) || now,
       weight: Math.max(0.2, Number(weight) || 1),
       evidence: clip(material?.text || material?.title || '', 120),
@@ -2212,6 +2257,7 @@ export function selectPurpose({
       text,
       source: String(item.source || '').slice(0, 20),
       sourceId: String(item.sourceId || '').slice(0, 80),
+      proactiveRecallId: String(item.proactiveRecallId || '').slice(0, 80),
       at: Number(item.at) || 0,
       weight: Math.max(0.1, Number(weight) || 1),
       evidence: clip(item.evidence || '', 120),
@@ -2500,6 +2546,7 @@ export function buildPurposePrompt({
   lines.push('   - 索取：要具体、要小 —— 想让他陪你聊会儿、想知道一件事、想让他给你看个东西、想一起做点什么；不要要钱、不要要贵重东西，除非主人之前主动提过；');
   lines.push('   - 关心：问一件具体的事，别查户口；');
   lines.push('   - 不要每句都提问；不要复述素材原文；不要提群友 QQ 号 / 群号；群友的私事只说事不说人。');
+  lines.push('   - 如果某件旧事让你想起主人，像你自己忽然想到一样自然地聊；不要提检索、向量、数据库或系统提供的素材。');
   lines.push('3) 像突然想起来一样自然。不要写「定时 / 机制 / 任务 / 我刚醒 / 系统提示」，也不要说「我刚看到你的消息」（根本没有消息）。');
   if (String(mode) === 'reserved2') {
     lines.push(`4) 发送方式：必须真的用工具发出去 —— 调用 qq_send_private_message，参数 userId 填 ${uin || '<主人QQ>'}、${token ? `token 填 ${token}、` : 'token 必填、'}message 填你要说的话；也可以用 qq_send_message，key 填 private:${uin || '<主人QQ>'}。只输出文字不会发到 QQ。`);

@@ -69,6 +69,11 @@ test('/state 聚合 purpose 字段（独立模块，默认关也不炸）', asyn
   assert.equal(st.purpose.dailyMax, 20, 'dailyMax 取自 speakUp.maxPerDay 默认值')
   assert.equal(st.purpose.quietStart, '23:00', '安静时段由醒着窗口 8~23 推算')
   assert.equal(st.purpose.quietEnd, '08:00')
+  assert.equal(st.purpose.proactiveRecall.enabled, false, '主动回想默认关闭')
+  assert.equal(st.purpose.proactiveRecall.windowHours, 6)
+  assert.equal(st.purpose.proactiveRecall.minAgeDays, 30)
+  assert.equal(st.purpose.proactiveRecall.minSimilarity, 0.65)
+  assert.equal(st.purpose.proactiveRecall.cooldownDays, 3)
   assert.equal(st.pet, null, '桌宠没装：/state 里是 null')
   // token 脱敏：32 位 bridge token 不出现在任何返回里
   assert.ok(!JSON.stringify(st).includes('a'.repeat(32)), 'state 返回不得出现 32 位令牌明文')
@@ -84,7 +89,11 @@ test('面板代理 /panel/purpose/status：聚合 purpose + pet，token 已脱�
 })
 
 test('开关与调参透传：/panel/purpose/config 写 ext.purpose.*，醒着窗口写 speakUp.*', async () => {
-  const r = await call('/panel/purpose/config', { enabled: true, carrier: 'pet', petFallbackToQQ: false, pacing: 'conservative', awakeFrom: 9, awakeTo: 22, maxPerDay: 2 })
+  const r = await call('/panel/purpose/config', {
+    enabled: true, carrier: 'pet', petFallbackToQQ: false, pacing: 'conservative', awakeFrom: 9, awakeTo: 22, maxPerDay: 2,
+    proactiveRecallEnabled: true, proactiveRecallWindowHours: 10, proactiveRecallMinAgeDays: 60,
+    proactiveRecallMinSimilarity: 0.8, proactiveRecallCooldownDays: 5,
+  })
   assert.equal(r.ok, true)
   assert.equal(r.purpose.enabled, true)
   assert.equal(r.purpose.carrier, 'pet')
@@ -95,11 +104,17 @@ test('开关与调参透传：/panel/purpose/config 写 ext.purpose.*，醒着�
   assert.equal(r.purpose.quietStart, '22:00', '安静时段随醒着窗口重推')
   assert.equal(r.purpose.quietEnd, '09:00')
   assert.equal(r.purpose.dailyMax, 2)
+  assert.deepEqual(r.purpose.proactiveRecall, { enabled: true, windowHours: 10, minAgeDays: 60, minSimilarity: 0.8, cooldownDays: 5 })
   // 落盘位置：引擎开关/载体进 ext.purpose，醒着窗口/每日上限进 speakUp（保持单一真相）
   const saved = JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8'))
   assert.equal(saved.ext.purpose.enabled, true)
   assert.equal(saved.ext.purpose.pacing, 'conservative')
   assert.equal(saved.ext.purpose.carrier, 'pet')
+  assert.equal(saved.ext.purpose.proactiveRecallEnabled, true)
+  assert.equal(saved.ext.purpose.proactiveRecallWindowHours, 10)
+  assert.equal(saved.ext.purpose.proactiveRecallMinAgeDays, 60)
+  assert.equal(saved.ext.purpose.proactiveRecallMinSimilarity, 0.8)
+  assert.equal(saved.ext.purpose.proactiveRecallCooldownDays, 5)
   assert.equal(saved.speakUp.awakeFrom, 9)
   // 透传到 /state（面板另一处数据源一致）
   const st = await call('/state')
@@ -108,11 +123,17 @@ test('开关与调参透传：/panel/purpose/config 写 ext.purpose.*，醒着�
   // 非法字段拒绝
   const bad = await call('/panel/purpose/config', { carrier: 'wechat' })
   assert.equal(bad.ok, false)
+  const clamped = await call('/panel/purpose/config', {
+    proactiveRecallWindowHours: 99, proactiveRecallMinAgeDays: 1,
+    proactiveRecallMinSimilarity: 0.1, proactiveRecallCooldownDays: 99,
+  })
+  assert.deepEqual(clamped.purpose.proactiveRecall, { enabled: true, windowHours: 24, minAgeDays: 7, minSimilarity: 0.55, cooldownDays: 30 })
   // 关回去，不污染别的用例
-  const back = await call('/panel/purpose/config', { enabled: false, carrier: 'qq', petFallbackToQQ: true, pacing: 'default' })
+  const back = await call('/panel/purpose/config', { enabled: false, carrier: 'qq', petFallbackToQQ: true, pacing: 'default', proactiveRecallEnabled: false })
   assert.equal(back.ok, true)
   assert.equal(back.purpose.enabled, false)
   assert.equal(back.purpose.carrier, 'qq')
+  assert.equal(back.purpose.proactiveRecall.enabled, false)
 })
 
 test('预览零副作用：/panel/purpose/preview 收素材拼提示词，但不发 QQ', async () => {

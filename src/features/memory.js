@@ -1632,6 +1632,56 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
     }
   }
 
+  /**
+   * 主动回想专用的只读向量召回。只看主人私聊可见的旧记忆，不写召回日志，
+   * 不触碰 lastHit / hits，也不走普通 recall 的联想扩展。
+   */
+  async function proactiveRecall(query, { owner = '', now = Date.now(), minAgeDays = 30, minSimilarity = 0.65, limit = 20, excludeIds = [] } = {}) {
+    const cfg = getConfig().memory || {}
+    const text = String(query || '').trim().slice(-2000)
+    const ownerId = String(owner || getConfig().ownerQQ || '')
+    if (!text || !ownerId || ownerId !== String(getConfig().ownerQQ || '') || !cfg.enabled || !cfg.vector?.enabled || !vector
+      || typeof vector.queryVector !== 'function' || typeof vector.validIds !== 'function' || typeof vector.search !== 'function') return []
+    try {
+      const version = forgetVersion
+      const nowMs = Number(now) || Date.now()
+      const cutoff = nowMs - Math.max(1, Number(minAgeDays) || 30) * 86400_000
+      const eligibleItem = (item) => {
+        if (!item || item.invalidAt || item.forgottenAt || item.scope === 'group' || String(item.chatId || '').startsWith('group:') || ['hearsay', 'guess'].includes(item.status)) return false
+        // 主动回想只服务于记忆中明确归属于主人的事实；about 缺失时无法证明归属。
+        if (String(item.about || '') !== ownerId) return false
+        if (item.speaker && String(item.speaker) !== ownerId) return false
+        if (item.chatId !== `private:${ownerId}`) return false
+        const at = Number(item.saidAt) || Number(item.at) || 0
+        return at > 0 && at <= cutoff && isCurrent(item, nowMs)
+      }
+      const items = index().docs.map((d) => d.it).filter(eligibleItem)
+      if (!items.length) return []
+      const ids = vector.validIds(items)
+      if (!Array.isArray(ids) || !ids.length) return []
+      const queryVector = await vector.queryVector(text)
+      if (!queryVector || version !== forgetVersion) return []
+      const eligible = new Set(ids)
+      const configuredThreshold = Number(minSimilarity)
+      const threshold = Math.max(0.55, Math.min(0.99, Number.isFinite(configuredThreshold) ? configuredThreshold : 0.65))
+      const excluded = new Set((Array.isArray(excludeIds) ? excludeIds : []).map((id) => String(id).replace(/^mem:/, '')))
+      const hits = vector.search(queryVector, ids, ids.length)
+        .filter((row) => eligible.has(row.id) && !excluded.has(String(row.id)) && Number(row.similarity) >= threshold)
+        .sort((a, b) => b.similarity - a.similarity)
+      const current = new Map(index().docs.map((d) => [d.it.id, d.it]))
+      if (version !== forgetVersion) return []
+      const itemsById = new Map(items.map((item) => [item.id, item]))
+      return hits.slice(0, Math.max(1, Math.min(50, Number(limit) || 20))).flatMap((hit) => {
+        const item = current.get(hit.id)
+        if (!item || item.text !== itemsById.get(hit.id)?.text || !eligibleItem(item)) return []
+        return [{ item: { ...item }, similarity: hit.similarity }]
+      })
+    } catch (error) {
+      log.debug?.('主动回想向量检索失败，跳过本轮：', error?.message)
+      return []
+    }
+  }
+
   /** 承接式追问同时查本句和上一轮主题，合并重复候选供同一套召回评分筛选。 */
   async function recallVectorHits(query, previous = '', options = {}) {
     const current = String(query || '').trim()
@@ -3978,7 +4028,7 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl, setConf
     /** 关掉记忆库文件（删除人格数据前要先关，不然 Windows 上删不掉打开着的 SQLite）。 */
     close: () => storage.close(),
     dueFollowUp, markFollowUpAsked,
-    noteVia, contextVia, recallHint, recallHintAsync, handleCommand, vectorHits, recallVectorHits, shouldAutoRecall, recallContextText,
+    noteVia, contextVia, recallHint, recallHintAsync, handleCommand, vectorHits, proactiveRecall, recallVectorHits, shouldAutoRecall, recallContextText,
     rerankStatus: () => ({ configured: reranker.configured(), ...(reranker.settings() || {}) }),
     rerankTest: (text) => reranker.test(text),
     // ⚠️ vector 在本地模型没就绪时是 null（ByMode 会降级回关键词），

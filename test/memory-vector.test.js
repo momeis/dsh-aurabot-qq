@@ -186,6 +186,36 @@ test('向量补召回：宠物、太辣、医院上班；关闭向量时明确�
   assert.deepEqual(search(idx, '他有宠物吗', { vectorHits: [] }), [])
 })
 
+test('主动回想向量 API：只返回主人私聊、久远且可信的记忆，不触碰记忆强度', async (t) => {
+  const s = setup(t)
+  const mem = s.store()
+  const now = Date.now()
+  const old = now - 90 * 86400_000
+  const add = (text, fields = {}) => mem.add({ text, about: OWNER, speaker: OWNER, chatId: `private:${OWNER}`, status: 'fact', saidAt: old, source: 'said', ...fields })
+  const allowed = add('主人养了一只橘猫叫年糕')
+  assert.equal(allowed.ok, true)
+  add('小明养了一只小猫叫奶糖', { about: FRIEND, speaker: FRIEND, chatId: `private:${FRIEND}` })
+  add('一只橘猫住在某个地方', { about: '', speaker: '', chatId: '' })
+  add('群里提过一只橘猫', { about: OWNER, chatId: 'group:777' })
+  add('主人听说有人养了橘猫', { status: 'hearsay' })
+  add('主人最近养了一只小猫', { saidAt: now - 2 * 86400_000 })
+  await mem.tick()
+
+  const before = mem.list('').map((m) => ({ id: m.id, hits: m.hits, lastHit: m.lastHit }))
+  const hits = await mem.proactiveRecall('主人最近聊到宠物和猫', { owner: OWNER, now, minAgeDays: 30, minSimilarity: 0.65, limit: 20 })
+  assert.deepEqual(hits.map((hit) => hit.item.id), [allowed.id], '群聊、他人、无归属、传闻和近期记录均不可回想')
+  assert.ok(hits[0].similarity >= 0.65)
+  assert.equal(hits[0].item.lastHit, undefined)
+  assert.deepEqual(mem.list('').map((m) => ({ id: m.id, hits: m.hits, lastHit: m.lastHit })), before, '检索不写 lastHit 或 hits')
+
+  const excluded = await mem.proactiveRecall('主人最近聊到宠物和猫', { owner: OWNER, now, minAgeDays: 30, minSimilarity: 0.65, excludeIds: [allowed.id] })
+  assert.deepEqual(excluded, [], '调用者可在向量排序前排除冷却中的记忆')
+
+  const noMatch = await mem.proactiveRecall('主人最近在医院工作', { owner: OWNER, now, minAgeDays: 30, minSimilarity: 0.65 })
+  assert.deepEqual(noMatch, [], '候选相似度未过阈值时返回空结果')
+  assert.deepEqual(await mem.proactiveRecall('猫', { owner: FRIEND, now, minAgeDays: 30, minSimilarity: 0.65 }), [], '调用者身份变化时绝不串用主人的记忆')
+})
+
 test('关键词和向量按各自名次做 RRF，零关键词不能靠人物加分入选', () => {
   const now = Date.now()
   const idx = buildIndex([

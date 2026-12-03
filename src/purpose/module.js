@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto'
 import { quietWindowOf } from '../core/time-window.js'
 import { cleanOutboundText } from '../chat/reply.js'
 import { isSessionBackoff } from '../chat/session-backoff.js'
-import { followUpHint } from '../features/memory.js'
+import { followUpHint, similarity as memorySimilarity, tokenize as memoryTokens } from '../features/memory.js'
 import { selfName, selfNames, personaDataDir, personaNow } from '../persona/personas.js'
 import { normalizeSelection } from '../chat/chat-model.js'
 import {
@@ -41,6 +41,16 @@ const SILENCE = '[沉默]'
 const clip = (text, max = 120) => {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim()
   return s.length > max ? `${s.slice(0, max)}…` : s
+}
+const memoryMentioned = (memoryText, messageText, minRatio = 0.3, minOverlap = 3) => {
+  if (memorySimilarity(memoryText, messageText) >= 0.3) return true
+  const memoryTerms = new Set(memoryTokens(memoryText))
+  const messageTerms = new Set(memoryTokens(messageText))
+  if (!memoryTerms.size || !messageTerms.size) return false
+  let overlap = 0
+  for (const term of messageTerms) if (memoryTerms.has(term)) overlap += 1
+  return overlap >= Math.min(minOverlap, memoryTerms.size, messageTerms.size)
+    && overlap / Math.min(memoryTerms.size, messageTerms.size) >= minRatio
 }
 const clampInt = (v, d, lo, hi) => {
   const n = Number(v)
@@ -85,6 +95,14 @@ export function purposeConfig(cfg = {}) {
     }),
     // 素材打分模型（面板「目的引擎」卡下拉选；不配 = 用关键词法，零额外成本）。
     scoringModel: normalizeSelection(ext.scoringModel),
+    // 目的引擎的长期记忆主动回想实验；默认关闭，只在主人私聊触发。
+    proactiveRecallEnabled: ext.proactiveRecallEnabled === true,
+    proactiveRecallWindowHours: clampInt(ext.proactiveRecallWindowHours, 6, 1, 24),
+    proactiveRecallMinAgeDays: clampInt(ext.proactiveRecallMinAgeDays, 30, 7, 3650),
+    proactiveRecallMinSimilarity: Math.min(0.95, Math.max(0.55, Number.isFinite(Number(ext.proactiveRecallMinSimilarity)) && ext.proactiveRecallMinSimilarity != null
+      ? Number(ext.proactiveRecallMinSimilarity)
+      : 0.65)),
+    proactiveRecallCooldownDays: clampInt(ext.proactiveRecallCooldownDays, 3, 1, 30),
     // 追问开关（P1 翻键，方案 §2.1）：读保持双层兼容——ext.purpose.nudge 覆写位优先，
     // 老用户的 speakUp.nudge 仍生效；两边都没设时默认开（与 speakUp.nudge 默认一致）。
     // 注意不能把 nudge 放进模块 defaults：defaults 填充会把 ext.purpose.nudge 落成 true，
@@ -391,6 +409,65 @@ export function createPurpose({ getConfig, setConfig, hub, log, isMuted, mood, m
     return [...per.values()].filter((c) => c.recentMessages.some((m) => m.time >= windowStart))
   }
 
+  function ownerPrivateMessages(cfg, since = 0) {
+    const ownerKey = chatIdOf(cfg)
+    const out = []
+    try {
+      for (const day of (hub.chatLogDays?.() || []).slice(-32)) {
+        for (const e of hub.chatLogOf?.(day) || []) {
+          const at = Number(e?.t) || 0
+          const text = String(e?.text || '').trim()
+          if (e?.chatId !== ownerKey || e.forgottenAt || at < since || !text || e.who === '系统' || (e.who !== 'bot' && e.uid && String(e.uid) !== String(cfg.ownerQQ || '')) || e.who === 'bot' && text.startsWith('【系统')) continue
+          out.push({ at, who: e.who === 'bot' ? 'bot' : 'owner', text })
+        }
+      }
+    } catch {}
+    return out.sort((a, b) => a.at - b.at)
+  }
+
+  async function recalledMemory(cfg, config, state, now) {
+    if (!config.proactiveRecallEnabled) return null
+    const windowStart = now - config.proactiveRecallWindowHours * 60 * MINUTE
+    const messages = ownerPrivateMessages(cfg, windowStart).slice(-20)
+    const query = messages.map((m) => clip(m.text, 420)).join('\n').slice(-6000)
+    if (!query) return null
+    const recall = memoryOf()?.proactiveRecall
+    if (typeof recall !== 'function') return null
+    const recentStart = now - config.proactiveRecallCooldownDays * 86400_000
+    const recentlySentIds = new Set((state.history || [])
+      .filter((h) => h?.outcome === 'sent' && Number(h.at) >= recentStart)
+      .map((h) => String(h.proactiveRecallId || '')).filter(Boolean))
+    const excludeIds = [...recentlySentIds]
+    const recentMessages = ownerPrivateMessages(cfg, recentStart)
+    let hits = []
+    try {
+      hits = await recall(query, {
+        owner: String(cfg.ownerQQ || ''), now,
+        minAgeDays: config.proactiveRecallMinAgeDays,
+        minSimilarity: config.proactiveRecallMinSimilarity,
+        limit: 50,
+        excludeIds,
+      })
+    } catch { return null }
+    if (!Array.isArray(hits)) return null
+    for (const hit of hits) {
+      const item = hit?.item
+      const id = String(item?.id || '')
+      const text = String(item?.text || '').trim()
+      if (!id || !text || recentlySentIds.has(id) || recentlySentIds.has(`mem:${id}`)) continue
+      // Skip memories already discussed in this owner's private timeline.
+      if (recentMessages.some((m) => m.text.length >= 6 && memoryMentioned(text, m.text, m.text.length < 36 ? 0.3 : 0.6))) continue
+      return {
+        id: `mem:${id}`,
+        source: 'memory', kind: 'memory', at: Number(item.saidAt) || Number(item.at) || now,
+        who: '记忆', text: clip(text, 220),
+        meta: { proactiveRecall: true, similarity: Number(hit.similarity), importance: Number(item.importance) || 0 },
+        weight: 1.15,
+      }
+    }
+    return null
+  }
+
   const personaOf = (cfg) => {
     try { return analyzePersona(personaText?.() || '') } catch { return analyzePersona('') }
   }
@@ -474,6 +551,21 @@ export function createPurpose({ getConfig, setConfig, hub, log, isMuted, mood, m
   // ①~④ 收素材 → 驱动 → 目标假设 → 候选（不落盘；打分配了模型才有一次额外回合）
   async function prepare(cfg, config, state, now = Date.now(), friend = '') {
     const followUp = memoryOf()?.dueFollowUp?.(friend || cfg.ownerQQ, now) || null
+    const recalled = friend ? null : await recalledMemory(cfg, config, state, now)
+    const records = memoryRecords(friend)
+    if (recalled) {
+      const id = String(recalled.id).replace(/^mem:/, '')
+      for (let i = records.length - 1; i >= 0; i--) if (String(records[i]?.id) === id) records.splice(i, 1)
+    }
+    if (recalled) records.unshift({
+      id: String(recalled.id).replace(/^mem:/, ''),
+      text: recalled.text,
+      importance: Number(recalled.meta?.importance) || 0,
+      lastSeenAt: recalled.at,
+      createdAt: recalled.at,
+      proactiveRecall: true,
+      recallSimilarity: Number(recalled.meta?.similarity) || 0,
+    })
     const materials = collectMaterials({
       now, config,
       ownerUin: friend || cfg.ownerQQ,
@@ -481,9 +573,30 @@ export function createPurpose({ getConfig, setConfig, hub, log, isMuted, mood, m
       roleAliases: selfNames(cfg),
       conversations: conversations(cfg, now, friend),
       biliEntries: rssEntries(friend), // 浏览型模块的素材口（rss-reader「自主上网」等）；空数组=与从前一致
-      memoryRecords: memoryRecords(friend),
+      memoryRecords: records,
       followUpRecords: followUp ? [followUp] : [],
     })
+    if (recalled) {
+      const existing = materials.items.find((item) => item.source === 'memory' && item.id === recalled.id)
+      if (existing) Object.assign(existing, recalled, {
+        meta: { ...recalled.meta, importance: Number(existing.meta?.importance) || 0 },
+      })
+      else {
+        const recallMaterial = {
+          ...recalled,
+          meta: { ...recalled.meta, importance: 0, emotional: 0, proactiveRecall: true },
+          proactiveRecall: true,
+          recallSimilarity: Number(recalled.meta?.similarity) || 0,
+          selfRef: true,
+        }
+        const max = Math.max(6, Number(config.maxMaterials) || 36)
+        if (materials.items.length >= max) materials.items.pop()
+        materials.items.push(recallMaterial)
+        materials.stats.memory = (materials.stats.memory || 0) + 1
+        materials.stats.total = (materials.stats.total || 0) + 1
+        materials.stats.included = materials.items.length
+      }
+    }
     await scoreMaterials(config, materials.items, now)
     // 人格卡只作用于主人这条线：朋友的排程不吃主人人格卡里的黏人/话痨等覆写，
     // 否则对朋友的主动搭话频率与方向会被主人的人格先验带偏（review 意见）。
@@ -504,7 +617,7 @@ export function createPurpose({ getConfig, setConfig, hub, log, isMuted, mood, m
       materials: materials.items, now, roleName: selfName(cfg), config,
       drives, history: state.history, lastMasterAt,
     })
-    return { materials, persona, lastMasterAt, drives, goals, observations, seeds, needFeedback, followUp }
+    return { materials, persona, lastMasterAt, drives, goals, observations, seeds, needFeedback, followUp, recalled }
   }
 
   const friendName = (friend) => {
@@ -724,7 +837,14 @@ export function createPurpose({ getConfig, setConfig, hub, log, isMuted, mood, m
     const following = picked.purpose.kind === 'memory-follow-up'
     if (following && outcome === 'sent') memoryOf()?.markFollowUpAsked?.(ctx.followUp.id)
     // 模型的「待续」不能把事实跟进再复制进 purpose.pending。
-    applyPurposeOutcome(state, { now: Date.now(), config, outcome, text, memo: following ? null : memo, planned: picked.purpose })
+    const usedRecall = outcome === 'sent' && ctx.recalled && picked.purpose.proactiveRecallId
+      && String(picked.purpose.proactiveRecallId) === String(ctx.recalled.id).replace(/^mem:/, '')
+      && memoryMentioned(ctx.recalled.text, text, 0.2)
+    applyPurposeOutcome(state, {
+      now: Date.now(), config, outcome, text, memo: following ? null : memo, planned: picked.purpose,
+      recallSimilarity: usedRecall ? ctx.recalled.meta?.similarity : null,
+      recallUsed: Boolean(usedRecall),
+    })
     if (!friend) reportMood(picked.purpose, outcome, memo, chatIdOf(cfg, friend))
     saveState(state, friend)
     log.info?.(`目的：回合结束 ${outcome}（今天第 ${state.countToday} 次）`)
@@ -1191,6 +1311,7 @@ export function createPurpose({ getConfig, setConfig, hub, log, isMuted, mood, m
       goals: ctx.goals.slice(0, 5).map((g) => ({ owner: g.owner, domain: g.domain, intent: g.intent, confidence: g.confidence, risk: g.risk, status: g.status })),
       candidates: picked.candidates.map((c) => ({ owner: c.goalOwner, need: c.need, action: c.action, text: c.text, confidence: c.confidence, risk: c.risk })),
       selected: picked.purpose && { text: picked.purpose.text, need: picked.purpose.need, action: pAction(picked.purpose), owner: picked.purpose.goalOwner, confidence: picked.purpose.confidence },
+      proactiveRecall: ctx.recalled ? { text: ctx.recalled.text, similarity: Number(ctx.recalled.meta?.similarity) || 0 } : null,
       prompt,
     }
   }

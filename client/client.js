@@ -4224,6 +4224,11 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
       const [awakeFrom, setAwakeFrom] = useState('')
       const [awakeTo, setAwakeTo] = useState('')
       const [maxN, setMaxN] = useState('')
+      const [recallWindow, setRecallWindow] = useState('6')
+      const [recallAge, setRecallAge] = useState('30')
+      const [recallSimilarity, setRecallSimilarity] = useState('0.65')
+      const [recallCooldown, setRecallCooldown] = useState('3')
+      const recallDraftDirty = useRef(false)
       const [busy, setBusy] = useState('')
       const [preview, setPreview] = useState(null)
       const load = () => get('/panel/purpose/status').then((r) => {
@@ -4232,6 +4237,12 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
         setAwakeFrom((v) => (v === '' && r.purpose.awakeFrom != null) ? String(r.purpose.awakeFrom) : v)
         setAwakeTo((v) => (v === '' && r.purpose.awakeTo != null) ? String(r.purpose.awakeTo) : v)
         setMaxN((n) => (n === '' && r.purpose.dailyMax != null) ? String(r.purpose.dailyMax) : n)
+        if (!recallDraftDirty.current) {
+          setRecallWindow(String(r.purpose.proactiveRecall?.windowHours ?? 6))
+          setRecallAge(String(r.purpose.proactiveRecall?.minAgeDays ?? 30))
+          setRecallSimilarity(String(r.purpose.proactiveRecall?.minSimilarity ?? 0.65))
+          setRecallCooldown(String(r.purpose.proactiveRecall?.cooldownDays ?? 3))
+        }
       })
       useEffect(() => { load(); const t = setInterval(load, 10000); return () => { clearInterval(t) } }, [])
       const p = d && d.purpose
@@ -4244,7 +4255,22 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
       ]
       const save = (patch) => async () => {
         setBusy(patch.__k || 'save'); delete patch.__k
-        try { const r = await post('/panel/purpose/config', patch); if (!r.ok) toast(r.message || '没成功', 'err'); else { setD(r); toast('保存好了', 'ok') } }
+        try {
+          const r = await post('/panel/purpose/config', patch)
+          if (!r.ok) toast(r.message || '没成功', 'err')
+          else {
+            setD(r)
+            if (Object.keys(patch).some((key) => key.startsWith('proactiveRecall') && key !== 'proactiveRecallEnabled')) {
+              const recall = r.purpose.proactiveRecall || {}
+              setRecallWindow(String(recall.windowHours ?? 6))
+              setRecallAge(String(recall.minAgeDays ?? 30))
+              setRecallSimilarity(String(recall.minSimilarity ?? 0.65))
+              setRecallCooldown(String(recall.cooldownDays ?? 3))
+              recallDraftDirty.current = false
+            }
+            toast('保存好了', 'ok')
+          }
+        }
         catch (e) { toast(e.message) } finally { setBusy('') }
       }
       return h(Card, { title: '目的引擎（实验）', desc: '默认开：ta会自己从聊天和记忆里找「想跟你说的事」——攒素材 → 记观察 → 立目标假设 → 挑一个候选，到点了才来找你。旧的「主动搭话」已并入目的引擎（会自动让位），不会两套同时打扰。' },
@@ -4275,6 +4301,32 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
         h(Row, { label: '桌宠离线时回落 QQ' }, h(Switch, { on: p.petFallbackToQQ, onChange: save({ petFallbackToQQ: !p.petFallbackToQQ, __k: 'fb' }) })),
         h(Row, { label: '节奏预设' },
           h(Select, { value: p.pacing, options: PACING_PRESETS, onChange: (v) => save({ pacing: v, __k: 'pacing' })() })),
+        p.enabled ? h('div', { className: 'ab-section', style: { marginTop: 8 } },
+          h('div', { className: 'ab-flex', style: { justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 } },
+            h('b', null, '主动回想实验'),
+            h(Switch, { on: p.proactiveRecall?.enabled === true, onChange: save({ proactiveRecallEnabled: p.proactiveRecall?.enabled !== true, __k: 'proactive-recall' }) })),
+          h('div', { className: 'ab-muted ab-small', style: { marginBottom: 8 } }, '开启后，purpose 会用主人近几小时的私聊线索寻找一条久未提及的旧记忆。仅取主人私聊，向量不可用或没过相似度门槛时会跳过。'),
+          h('div', { className: 'ab-flex', style: { gap: 8, flexWrap: 'wrap', alignItems: 'end' } },
+            ...[
+              ['最近聊天窗口（小时）', recallWindow, setRecallWindow, 1, 24],
+              ['记忆最小年龄（天）', recallAge, setRecallAge, 7, 3650],
+              ['提及冷却（天）', recallCooldown, setRecallCooldown, 1, 30],
+            ].map(([label, value, setter, min, max]) => h('label', { key: label, className: 'ab-small ab-muted', style: { display: 'grid', gap: 3 } },
+              label,
+              h('input', { className: 'ab-input sm', type: 'number', 'aria-label': label, min, max, value, onChange: (e) => { recallDraftDirty.current = true; setter(e.target.value) } }))),
+            h('label', { className: 'ab-small ab-muted', style: { display: 'grid', gap: 3 } },
+              '最低相似度',
+              h('input', { className: 'ab-input sm', type: 'number', 'aria-label': '最低相似度', min: 0.55, max: 0.95, step: 0.01, value: recallSimilarity, onChange: (e) => { recallDraftDirty.current = true; setRecallSimilarity(e.target.value) } })),
+            h(Btn, { small: true, disabled: busy === 'save-recall', onClick: () => {
+              const patch = { __k: 'save-recall' }
+              const windowHours = Number(recallWindow), minAgeDays = Number(recallAge), cooldownDays = Number(recallCooldown), minSimilarity = Number(recallSimilarity)
+              if (Number.isFinite(windowHours)) patch.proactiveRecallWindowHours = windowHours
+              if (Number.isFinite(minAgeDays)) patch.proactiveRecallMinAgeDays = minAgeDays
+              if (Number.isFinite(cooldownDays)) patch.proactiveRecallCooldownDays = cooldownDays
+              if (Number.isFinite(minSimilarity)) patch.proactiveRecallMinSimilarity = minSimilarity
+              save(patch)()
+            } }, '应用参数')),
+        ) : null,
         h(Row, { label: '安静时段', hint: '由「醒着时间」推算：' + p.quietStart + ' 到 ' + p.quietEnd + ' 不打扰。醒着时间在上方「主动搭话」卡里改' },
           h('span', { className: 'ab-muted ab-small' }, '醒着 ' + p.awakeFrom + ' 点到 ' + p.awakeTo + ' 点（安静 ' + p.quietStart + '~' + p.quietEnd + '）')),
         h(Row, { label: '每日上限' },
@@ -4298,6 +4350,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
             return h('div', { style: { whiteSpace: 'pre-wrap' } },
               head,
               cand ? '\n候选：\n' + cand : '',
+              r.proactiveRecall ? '\n主动回想候选：' + r.proactiveRecall.text + '（相似度 ' + Math.round(r.proactiveRecall.similarity * 100) + '%）' : '',
               r.stats ? '\n素材 ' + (r.stats.selected ?? r.stats.total ?? '?') + ' 条，驱力 top：' + Object.entries(r.drives || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => DRIVE_LABELS[k] || k).join('、') : '')
           })()) : null,
       )

@@ -40,12 +40,12 @@ const DEFAULT_MEMORIES = [
   { id: 'mm1', text: '主人上周在玩星穹列车', importance: 0.6 },
   { id: 'mm2', text: '主人喜欢下班后打两把游戏放松', importance: 0.5 },
 ]
-function makeHub({ reply = '主人，今天想到一件事想跟你说', lastOwnerChatAt = 0, lastBot = { at: 0, text: '' }, log = [] } = {}) {
+function makeHub({ reply = '主人，今天想到一件事想跟你说', lastOwnerChatAt = 0, lastBot = { at: 0, text: '' }, log = [], chatRows = [] } = {}) {
   return {
     lastOwnerChatAt,
     lastBotToOwner: lastBot,
-    chatLogDays: () => [],
-    chatLogOf: () => [],
+    chatLogDays: () => chatRows.length ? ['today'] : [],
+    chatLogOf: () => chatRows,
     delivered: [],
     turns: log,
     async runSystemTurn(name, title, prompt, options = {}) { this.turns.push({ name, title, prompt, options }); return typeof reply === 'function' ? reply(prompt, options) : reply },
@@ -69,7 +69,10 @@ function makePurpose(hub, overrides = {}) {
     log: { info() {}, warn() {}, debug() {} },
     isMuted: () => false,
     mood: () => ({ nudge: (d, r, chatId) => nudges.push({ d, r, chatId }) }),
-    memory: () => ({ list: () => (overrides.memories ?? DEFAULT_MEMORIES).map((m) => ({ id: m.id || 'm1', text: m.text, importance: m.importance ?? 0.8, at: Date.now() })) }),
+    memory: () => ({
+      list: () => (overrides.memories ?? DEFAULT_MEMORIES).map((m) => ({ id: m.id || 'm1', text: m.text, importance: m.importance ?? 0.8, at: Date.now() })),
+      ...(overrides.memoryApi || {}),
+    }),
     personaText: () => overrides.persona || '',
     use,
     // 载体（#446）：没给就当没装桌宠模块（petOf() 为 null → 一律按离线回落处理）
@@ -156,6 +159,94 @@ test('闸门：醒着窗口跨天（9 点到次日 3 点）时，安静时段是
   assert.ok(engine.inQuietHours(new Date('2026-01-01T04:00:00').getTime(), c), '凌晨 4 点属于安静时段')
   assert.ok(!engine.inQuietHours(new Date('2026-01-01T23:00:00').getTime(), c), '晚上 23 点不在安静时段')
   assert.ok(!engine.inQuietHours(new Date('2026-01-01T02:00:00').getTime(), c), '凌晨 2 点还在醒着窗口')
+})
+
+test('主动回想：默认关闭；开启后只用主人近窗私聊作为向量查询，并最多加入一条旧记忆', async () => {
+  const now = Date.now()
+  const rows = [
+    { chatId: `private:${OWNER}`, who: 'owner', text: '今天又聊到星河项目了，延期和团队进度让我有点担心。', t: now - 30 * MIN },
+    { chatId: `private:${OWNER}`, who: '系统', text: '【系统】内部消息不该用作向量查询线索。', t: now - 25 * MIN },
+    { chatId: `private:${OWNER}`, who: 'bot', text: '我也想知道后来怎么样。', t: now - 20 * MIN },
+    { chatId: 'group:30000003', who: 'owner', text: '群里提到星河项目', t: now - 10 * MIN },
+    { chatId: `private:${OWNER}`, who: 'owner', text: '很久以前的话题', t: now - 8 * 60 * MIN },
+  ]
+  const hub = makeHub({ chatRows: rows })
+  const calls = []
+  const memoryApi = {
+    proactiveRecall: async (query, options) => {
+      calls.push({ query, options })
+      return [{ item: { id: 'old-1', text: '主人以前去云南旅行时，最喜欢洱海边的晚风。', saidAt: now - 90 * 86400_000 }, similarity: 0.82 }]
+    },
+  }
+  const { p, cfg } = makePurpose(hub, { memoryApi })
+  assert.equal(purposeConfig(cfg).proactiveRecallEnabled, false)
+  const off = await p.preview()
+  assert.equal(off.proactiveRecall, null)
+  assert.equal(calls.length, 0, '默认关闭时不触发向量检索')
+
+  cfg.ext.purpose.proactiveRecallEnabled = true
+  const preview = await p.preview()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].query, [rows[0].text, rows[2].text].join('\n'), '查询仅包含近窗主人私聊双方的真实消息')
+  assert.equal(calls[0].options.owner, OWNER)
+  assert.equal(calls[0].options.minAgeDays, 30)
+  assert.equal(calls[0].options.minSimilarity, 0.65)
+  assert.equal(calls[0].options.limit, 50)
+  assert.equal(preview.proactiveRecall.text, '主人以前去云南旅行时，最喜欢洱海边的晚风。')
+  assert.equal(preview.proactiveRecall.similarity, 0.82)
+  assert.equal(preview.materials.filter((m) => m.text.includes('主人以前去云南旅行')).length, 1, '一轮最多加入一条主动回想')
+  assert.match(preview.prompt, /像你自己忽然想到一样自然地聊/)
+  assert.doesNotMatch(preview.prompt, /检索结果|向量库结果|相似度[:：]/, '提示词不把候选标成检索结果')
+})
+
+test('主动回想：最近三天私聊已聊过的候选会跳过并尝试下一条', async () => {
+  const now = Date.now()
+  const discussed = '主人上周提到星河项目延期，担心团队进度。'
+  const rows = [
+    { chatId: `private:${OWNER}`, who: 'owner', text: '星河项目的延期是不是让团队进度有点卡？', t: now - 20 * MIN },
+  ]
+  const hub = makeHub({ chatRows: rows })
+  const memoryApi = {
+    proactiveRecall: async () => [
+      { item: { id: 'recently-discussed', text: discussed, saidAt: now - 90 * 86400_000 }, similarity: 0.9 },
+      { item: { id: 'old-trip', text: '主人以前去云南旅行，最喜欢洱海边的晚风。', saidAt: now - 120 * 86400_000 }, similarity: 0.78 },
+    ],
+  }
+  const { p, cfg } = makePurpose(hub, { memoryApi })
+  cfg.ext.purpose.proactiveRecallEnabled = true
+  const preview = await p.preview()
+  assert.equal(preview.proactiveRecall.text, '主人以前去云南旅行，最喜欢洱海边的晚风。', '先过滤近期聊过的候选，再选下一条')
+})
+
+test('主动回想：真实发送提及候选后写入冷却 ID，下一轮检索排除这条记忆', async () => {
+  const now = Date.now()
+  const recalledText = '主人之前说星河项目延期，团队进度卡住了。'
+  const hub = makeHub({
+    chatRows: [{ chatId: `private:${OWNER}`, who: 'bot', text: '我刚刚还在想今天的晚饭。', t: now - 40 * MIN }],
+    reply: '我突然想起你之前说星河项目延期，团队进度卡住了，后来解决了吗？',
+  })
+  const recallCalls = []
+  const memoryApi = {
+    proactiveRecall: async (query, options) => {
+      recallCalls.push({ query, options })
+      return [
+        { item: { id: 'recall-sent', text: recalledText, about: OWNER, speaker: OWNER, saidAt: now - 90 * 86400_000 }, similarity: 0.91 },
+        { item: { id: 'recall-next', text: '主人以前去云南旅行，最喜歡洱海边的晚风。', about: OWNER, speaker: OWNER, saidAt: now - 120 * 86400_000 }, similarity: 0.78 },
+      ]
+    },
+  }
+  const { p, cfg } = makePurpose(hub, { memories: [], memoryApi })
+  cfg.ext.purpose.proactiveRecallEnabled = true
+  const result = await p.fire()
+  assert.equal(result.outcome, 'sent')
+  assert.equal(hub.delivered.length, 1)
+  const saved = JSON.parse(readFileSync(stateFile(), 'utf8'))
+  assert.equal(saved.history.at(-1).proactiveRecallId, 'recall-sent', '仅记录实际选中且发出的回想记忆')
+  assert.ok(saved.history.at(-1).recallSimilarity >= 0.55)
+
+  const preview = await p.preview()
+  assert.deepEqual(recallCalls.at(-1).options.excludeIds, ['recall-sent'])
+  assert.equal(preview.proactiveRecall.text, '主人以前去云南旅行，最喜歡洱海边的晚风。')
 })
 
 test('闸门：总开关关掉后 tick 完全静默', async () => {
@@ -258,6 +349,29 @@ test('归属置信度公式：一条只出现一次的素材 confidence 不高�
 
 // ---------- 回执反馈（引擎纯逻辑） ----------
 
+test('proactive recall marker survives an already-seen goal without increasing sightings', () => {
+  const now = Date.now()
+  const text = '主人以前去云南旅行，最喜欢洱海边的晚风。'
+  const ordinary = { id: 'mem:old-trip', source: 'memory', kind: 'memory', at: now - 86400_000, who: '记忆', text, meta: { importance: 80 } }
+  const first = engine.formGoalHypotheses({ materials: [ordinary], now, drives: engine.normalizeDrives({}) })
+  const previousGoal = first.goals.find((g) => g.source === 'memory')
+  assert.ok(previousGoal)
+
+  const recalled = {
+    ...ordinary,
+    at: now - 90 * 86400_000,
+    proactiveRecall: true,
+    meta: { importance: 80, proactiveRecall: true, similarity: 0.82 },
+  }
+  const second = engine.formGoalHypotheses({
+    materials: [recalled], goals: first.goals, observations: first.observations,
+    now: now + 60_000, drives: engine.normalizeDrives({}),
+  })
+  const goal = second.goals.find((g) => g.id === previousGoal.id)
+  assert.equal(goal.sightings, previousGoal.sightings, 'duplicate material must not increase sightings')
+  assert.equal(engine.goalToCandidate(goal).proactiveRecallId, 'old-trip', 'candidate must retain the recall ID for cooldown')
+})
+
 test('回执：主人正面回复 → confirmed 置信度涨；负面 → rejected 不再主动提', () => {
   const now = Date.now()
   const actedAt = now - 3600_000
@@ -321,6 +435,35 @@ test('待续：备忘【状态】完成 → 相似 pending 被移除', () => {
     planned: { text: '关心面试结果', kind: 'care', need: 'care', action: 'ask', emotion: 'worried', fromPending: false },
   })
   assert.equal(state.pending.length, 0)
+})
+
+test('主动回想冷却账本：只有成功发送且明确使用候选时记录记忆 ID', () => {
+  const now = Date.now()
+  const config = engine.normalizePurposeConfig({})
+  const sent = engine.createPurposeState(now)
+  engine.applyPurposeOutcome(sent, {
+    now, config, outcome: 'sent', text: '我突然想起你说过的星河项目延期了。',
+    planned: { text: '想分享一件事', kind: 'share', need: 'connect', proactiveRecallId: 'old-1' },
+    recallUsed: true, recallSimilarity: 0.82,
+  })
+  assert.equal(sent.history.at(-1).proactiveRecallId, 'old-1')
+  assert.equal(sent.history.at(-1).recallSimilarity, 0.82)
+  const roundtrip = engine.normalizePurposeState(sent)
+  assert.equal(roundtrip.history.at(-1).proactiveRecallId, 'old-1', '状态重载后仍能用于冷却去重')
+
+  const unrelated = engine.createPurposeState(now)
+  engine.applyPurposeOutcome(unrelated, {
+    now, config, outcome: 'sent', text: '主人，今天想到一件事想跟你说',
+    planned: { text: '想分享一件事', kind: 'share', proactiveRecallId: 'old-1' },
+    recallUsed: false, recallSimilarity: null,
+  })
+  assert.equal(unrelated.history.at(-1).proactiveRecallId, '', '没有用回想内容的消息不压入冷却账本')
+  const silent = engine.createPurposeState(now)
+  engine.applyPurposeOutcome(silent, {
+    now, config, outcome: 'silent', planned: { text: '想分享一件事', proactiveRecallId: 'old-1' },
+    recallUsed: true, recallSimilarity: 0.82,
+  })
+  assert.equal(silent.history.at(-1).proactiveRecallId, '', '沉默不等于提过这条记忆')
 })
 
 // ---------- silent：模型有权跳过，不硬发 ----------
