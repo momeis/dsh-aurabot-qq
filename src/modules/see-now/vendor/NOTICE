@@ -1,0 +1,53 @@
+# NOTICE
+
+Copyright 2026 SAOS-3624
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+## What this project does NOT do
+
+The Apache-2.0 grant above covers **the source code of this project**, and nothing else.
+On top of that, the project deliberately stays out of several areas:
+
+- **It does not create its own analytics or telemetry endpoint.** Frames are captured,
+  scored and packed locally. When you manually request an image or explicitly enable
+  continuous observation, Aurabot may send the resulting attachment through its configured
+  model channel, which can be remote. This integration creates no separate remote copy.
+- **It does not save a continuous video recording.** Sampled frames are scored as they arrive
+  and most are thrown away before anything is encoded; only selected frames reach the sheet.
+- **No capture driver is bundled.** `ddagrab` / `gdigrab` / your camera device come from the
+  `ffmpeg` build you installed. What you are allowed to capture is governed by your OS and by
+  whatever is on screen — not by this package.
+- **No TTS engine is bundled.** Speech goes through the host's voice adapter or whatever
+  `edge-tts` / system engine you installed.
+- **You are responsible for what you point it at.** Pointing it at a call, a DRM-protected
+  player or someone else's private screen is your call and your responsibility.
+
+## Vendored source and runtime components
+
+This integration vendors and adapts the desktop screen capture and storyboard pipeline from
+`SAOS-3624/dsh-see-now` (Apache-2.0). The upstream `LICENSE` and this `NOTICE` are retained
+with the source. The integration uses, but does not redistribute, the following runtime binary:
+
+| Component | How it is used | Licence |
+|---|---|---|
+| `ffmpeg` | external binary used for Windows/macOS screen or camera capture | LGPL/GPL (your build) |
+
+The capture and image-composition sources were adapted for Aurabot's module lifecycle, owner-only
+QQ interface, and managed preview and observation workflow. Python floating-window and audio
+loopback components are not used by this integration.
+
+## Documentation media
+
+Screenshots shipped with the package were taken by the author on his own machine. No third-party
+footage, model weights or binaries are redistributed in this repository.
