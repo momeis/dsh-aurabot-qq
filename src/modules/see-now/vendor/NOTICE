@@ -41,11 +41,16 @@ with the source. The integration uses, but does not redistribute, the following 
 
 | Component | How it is used | Licence |
 |---|---|---|
-| `ffmpeg` | external binary used for Windows/macOS screen or camera capture | LGPL/GPL (your build) |
+| `ffmpeg` | external binary used for screen, camera, local video or RTMP capture | LGPL/GPL (your build) |
 
 The capture and image-composition sources were adapted for Aurabot's module lifecycle, owner-only
-QQ interface, and managed preview and observation workflow. Python floating-window and audio
-loopback components are not used by this integration.
+QQ interface, and managed preview and observation workflow. The Windows WASAPI loopback worker is
+an Aurabot adapter using the optional `pyaudiowpatch` runtime package. Linux portal capture,
+Linux PipeWire/PulseAudio loopback, and the lightweight Tk owner-chat window are Aurabot adapters.
+The desktop floating window, tray and glass-style components are vendored from the
+upstream repository under Apache-2.0. The integration uses an Aurabot-specific
+microphone worker that forwards opt-in audio snippets to the host speech recognition
+service; the upstream local-ASR microphone and listening workers are not used.
 
 ## Documentation media
 

@@ -1,7 +1,10 @@
 import { spawnFrames, pickScreenEngine, resetScreenEngineCache, screenEngineWarning } from './vendor/capture.js'
+import { spawnPortalFrames } from './portal-capture.js'
 import { createPipeline } from './vendor/pipeline.js'
 import { cellSize } from './vendor/layout.js'
 import { encodePng } from './vendor/png.js'
+import { isAbsolute, resolve } from 'node:path'
+import { statSync } from 'node:fs'
 
 const LONG_EDGES = Object.freeze({ low: 800, standard: 1066, high: 1280, ultra: 1600 })
 
@@ -14,10 +17,13 @@ export function createSeeNowCapture({
   platform = process.platform,
   ffmpegPath = 'ffmpeg',
   ffmpegAvailable = Boolean(ffmpegPath),
+  portalTokenPath = '',
+  portalPythonPath = process.env.DSH_SEE_WORKER_PYTHON || 'python3',
   fps = 2,
   quality = 'low',
   source = { kind: 'screen' },
   spawnFramesFn = spawnFrames,
+  spawnPortalFramesFn = spawnPortalFrames,
   pickScreenEngineFn = pickScreenEngine,
   createPipelineFn = createPipeline,
   getScreenWarning = screenEngineWarning,
@@ -40,9 +46,17 @@ export function createSeeNowCapture({
   let stopping = null
   let disposed = false
   let generation = 0
+  let paused = false
+  let ended = false
+  let streamSize = null
 
   const state = () => ({
-    supported: ['win32', 'darwin'].includes(platform),
+    supported: currentSource.kind === 'screen' && platform === 'linux'
+      ? true
+      : currentSource.kind === 'file' || currentSource.kind === 'rtmp'
+      ? Boolean(currentFfmpegAvailable) && ['win32', 'darwin', 'linux'].includes(platform)
+      : ['camera', 'obs'].includes(currentSource.kind) ? ['win32', 'darwin'].includes(platform)
+        : ['win32', 'darwin', 'linux'].includes(platform),
     platform,
     running: Boolean(run),
     starting: Boolean(starting),
@@ -54,6 +68,9 @@ export function createSeeNowCapture({
     warning: run?.warning || null,
     lastError: lastError || null,
     source: { ...currentSource },
+    paused,
+    ended,
+    streamSize: streamSize ? { ...streamSize } : null,
     width: run?.width || FRAME_SIZES[currentQuality][0],
     height: run?.height || FRAME_SIZES[currentQuality][1],
     frameAt: latestFrameAt || null,
@@ -62,17 +79,22 @@ export function createSeeNowCapture({
   async function start() {
     if (disposed) return { ok: false, message: '屏幕读取模块正在停止，请等待重载完成' }
     if (stopping) return { ok: false, message: '屏幕采集正在停止，请稍后再启动' }
-    if (!currentFfmpegAvailable) return { ok: false, message: '没有找到 ffmpeg。请在「B 站」设置填写 ffmpeg 路径，或将 ffmpeg.exe 加入 PATH。' }
+    if (currentSource.kind !== 'screen' || platform !== 'linux') {
+      if (!currentFfmpegAvailable) return { ok: false, message: '没有找到 ffmpeg。请在「B 站」设置填写 ffmpeg 路径，或将 ffmpeg 加入 PATH。' }
+    }
     if (run) return { ok: true, already: true, state: state() }
     if (starting) return starting
     const startGeneration = generation
 
     starting = (async () => {
       try {
-        let engine = 'camera'
+        let engine = currentSource.kind
         if (currentSource.kind === 'screen') {
-          resetScreenEngineCache()
-          engine = await pickScreenEngineFn({ ffmpegPath: currentFfmpegPath, fps: currentFps, platform })
+          if (platform === 'linux') engine = 'portal'
+          else {
+            resetScreenEngineCache()
+            engine = await pickScreenEngineFn({ ffmpegPath: currentFfmpegPath, fps: currentFps, platform })
+          }
         }
         if (disposed || startGeneration !== generation) return { ok: false, message: '采集启动已取消' }
         frameCount = 0
@@ -81,12 +103,15 @@ export function createSeeNowCapture({
         latestFrameAt = 0
         latestPngAt = 0
         lastError = ''
+        ended = false
         let [width, height] = FRAME_SIZES[currentQuality]
         const source = { ...currentSource, ...(currentSource.kind === 'screen' ? { engine } : {}) }
+        const sourceError = validateSource(source, platform)
+        if (sourceError) return { ok: false, message: sourceError }
         if (source.region && source.kind !== 'screen') return { ok: false, message: '屏幕区域只能用于主屏来源。' }
-        if (!['win32', 'darwin'].includes(platform) && source.region) return { ok: false, message: '区域采集目前仅支持 Windows 和 macOS 主屏' }
-        if (source.kind === 'camera' && !source.device) return { ok: false, message: '摄像头来源需要填写 DirectShow/AVFoundation 设备名称。' }
-        if (source.kind === 'camera' && !['win32', 'darwin'].includes(platform)) return { ok: false, message: '摄像头来源目前仅支持 Windows 和 macOS。' }
+        if (!['win32', 'darwin', 'linux'].includes(platform) && source.region) return { ok: false, message: '当前平台不支持区域采集' }
+        if (['camera', 'obs'].includes(source.kind) && !source.device) return { ok: false, message: '摄像头来源需要填写 DirectShow/AVFoundation 设备名称。' }
+        if (['camera', 'obs'].includes(source.kind) && !['win32', 'darwin'].includes(platform)) return { ok: false, message: '摄像头来源目前仅支持 Windows 和 macOS。' }
         if (source.region) [width, height] = cellSize(LONG_EDGES[currentQuality], source.region)
         const nextPipeline = createPipelineFn({
           width, height, fps: currentFps,
@@ -103,8 +128,20 @@ export function createSeeNowCapture({
         })
         let nextRun
         let frameError = ''
-        nextRun = spawnFramesFn({
+        if (source.kind === 'screen' && engine === 'portal') streamSize = null
+        const spawnFrameSource = source.kind === 'screen' && engine === 'portal' ? spawnPortalFramesFn : spawnFramesFn
+        nextRun = spawnFrameSource({
           source, width, height, fps: currentFps, ffmpegPath: currentFfmpegPath, engine,
+          ...(engine === 'portal' ? {
+            tokenPath: portalTokenPath,
+            pythonPath: portalPythonPath,
+            region: source.region || null,
+            onReady: (info) => {
+              if (Number.isInteger(info?.stream_width) && Number.isInteger(info?.stream_height)) {
+                streamSize = { width: info.stream_width, height: info.stream_height }
+              }
+            },
+          } : {}),
           onFrame(frame) {
             try {
               frameCount += 1
@@ -132,21 +169,30 @@ export function createSeeNowCapture({
         }
         pipeline = nextPipeline
         run = { ...nextRun, engine, source, width, height, warning: currentSource.kind === 'screen' ? getScreenWarning() : null }
+        paused = false
         startedAt = Date.now()
         nextRun.done.then((result) => {
           if (run?.done !== nextRun.done) return
           run = null
+          paused = false
           startedAt = 0
-          pipeline = null
-          latestFrame = null
-          latestPng = null
-          latestFrameAt = 0
-          latestPngAt = 0
+          if (result?.ended && ['file', 'rtmp'].includes(source.kind)) {
+            ended = true
+            if (pipeline?.hasFrame) pipeline.flushNow?.(undefined, 'end')
+          } else {
+            pipeline = null
+            latestFrame = null
+            latestPng = null
+            latestFrameAt = 0
+            latestPngAt = 0
+          }
         }).catch((error) => {
           if (run?.done !== nextRun.done) return
           lastError = String(error?.message || error).slice(0, 800)
           run = null
+          paused = false
           pipeline = null
+          ended = false
           startedAt = 0
           latestFrame = null
           latestPng = null
@@ -175,6 +221,9 @@ export function createSeeNowCapture({
     const pendingStart = starting
     const current = run
     run = null
+    paused = false
+    ended = false
+    streamSize = null
     startedAt = 0
     if (current) { try { current.stop() } catch {} }
     pipeline = null
@@ -195,7 +244,7 @@ export function createSeeNowCapture({
   }
 
   function peek() {
-    if (!run || !pipeline) return { ok: false, reason: 'not-running', message: '屏幕采集当前未运行。' }
+    if ((!run && !ended) || !pipeline) return { ok: false, reason: 'not-running', message: '屏幕采集当前未运行。' }
     // Finalize the current batch around the newest sampled frame and discard stale queued sheets.
     let sheet = pipeline.hasFrame ? pipeline.flushNow(undefined, 'manual') : null
     while (pipeline.pending) sheet = pipeline.take() || sheet
@@ -233,6 +282,48 @@ export function createSeeNowCapture({
     }
   }
 
+  function pause() {
+    if (currentSource.kind !== 'file') return { ok: false, message: '只能暂停本地视频来源。' }
+    if (!run) return { ok: false, message: '本地视频尚未播放。' }
+    if (paused) return { ok: true, already: true, state: state() }
+    if (typeof run.pause !== 'function') return { ok: false, message: '当前采集 worker 不支持暂停。' }
+    run.pause()
+    paused = true
+    return { ok: true, state: state() }
+  }
+
+  function setSource(nextSource) {
+    const next = normalizeSource(nextSource)
+    const changed = JSON.stringify(next) !== JSON.stringify(currentSource)
+    currentSource = next
+    if (changed && (run || starting)) void stop()
+    return state()
+  }
+
+  function resume() {
+    if (currentSource.kind !== 'file') return { ok: false, message: '只能恢复本地视频来源。' }
+    if (!run) return { ok: false, message: '本地视频尚未播放。' }
+    if (!paused) return { ok: true, already: true, state: state() }
+    if (typeof run.resume !== 'function') return { ok: false, message: '当前采集 worker 不支持恢复。' }
+    run.resume()
+    paused = false
+    return { ok: true, state: state() }
+  }
+
+  async function seek(position) {
+    if (currentSource.kind !== 'file') return { ok: false, message: 'seek 只适用于本地视频来源。' }
+    const seconds = Number(position)
+    if (!Number.isFinite(seconds) || seconds < 0) return { ok: false, message: '播放位置必须是非负秒数。' }
+    if (!run) return { ok: false, message: '本地视频尚未播放。' }
+    const resumeAfterSeek = !paused
+    const source = { ...currentSource, seek: seconds }
+    await stop()
+    currentSource = normalizeSource(source)
+    const result = await start()
+    if (result.ok && !resumeAfterSeek) pause()
+    return result.ok ? { ...result, position: seconds } : result
+  }
+
   function restorePending(sheet) {
     const original = sheet?.pipelineSheet
     if (!pipeline || !original?.png || typeof pipeline.restore !== 'function') return false
@@ -262,15 +353,26 @@ export function createSeeNowCapture({
     return state()
   }
 
-  return { start, stop, peek, latest, latestPreview, takePending, restorePending, state, dispose, configure }
+  return { start, stop, pause, resume, seek, peek, latest, latestPreview, takePending, restorePending, state, dispose, configure, setSource }
 }
 
 function normalizeSource(source) {
   const value = source && typeof source === 'object' ? source : {}
-  const kind = value.kind === 'camera' ? 'camera' : 'screen'
+  const kind = ['camera', 'obs', 'file', 'rtmp'].includes(value.kind) ? value.kind : 'screen'
   const next = { kind, pace: ['calm', 'dense'].includes(value.pace) ? value.pace : 'normal' }
   next.scene = value.scene === true
-  if (kind === 'camera') next.device = String(value.device || '').trim()
+  if (kind === 'camera' || kind === 'obs') next.device = String(value.device || (kind === 'obs' ? 'OBS Virtual Camera' : '')).trim()
+  if (kind === 'file') {
+    next.path = String(value.path || '').trim()
+    next.realtime = value.realtime !== false
+    const seek = Number(value.seek)
+    if (Number.isFinite(seek) && seek >= 0) next.seek = seek
+  }
+  if (kind === 'rtmp') {
+    const port = Number(value.port)
+    next.port = Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 19350
+    next.url = `rtmp://127.0.0.1:${next.port}/live/see-now`
+  }
   if (kind === 'screen' && value.region && typeof value.region === 'object') {
     const { x, y, w, h } = value.region
     if ([x, y, w, h].every((n) => Number.isInteger(Number(n)))
@@ -279,4 +381,27 @@ function normalizeSource(source) {
     }
   }
   return next
+}
+
+export function localVideoPathError(path, platform = process.platform) {
+  const input = String(path || '').trim()
+  if (!input || /[\0\r\n]/.test(input)) return '本地视频需要一个有效的绝对文件路径。'
+  if (/^(?:file|https?|rtmp|rtmps|tcp|udp|concat|data):/i.test(input)) return '只允许读取本机绝对文件路径，不接受 URL 或 FFmpeg 协议。'
+  if (platform === 'win32' ? !/^[A-Za-z]:[\\/]/.test(input) : !isAbsolute(input)) {
+    return '本地视频路径必须是本机绝对路径。'
+  }
+  try {
+    const stat = statSync(resolve(input))
+    if (!stat.isFile()) return '指定路径不是普通文件。'
+  } catch {
+    return '找不到指定的本地视频文件。'
+  }
+  return ''
+}
+
+function validateSource(source, platform) {
+  if (source.kind === 'file') return localVideoPathError(source.path, platform)
+  if (source.kind === 'rtmp' && !['win32', 'darwin', 'linux'].includes(platform)) return '当前平台不支持 RTMP 输入。'
+  if (source.kind === 'rtmp' && !Number.isInteger(source.port)) return 'RTMP 端口必须是 1024–65535 之间的整数。'
+  return ''
 }

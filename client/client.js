@@ -1034,6 +1034,13 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
     // 内置标签页属于哪个模块：模块都没在跑就不显示这一页（语音识别 asr 已并入「语音」页）
     const TAB_MODS = { voice: ['voice'], stickers: ['stickers'], imagegen: ['imagegen'], video: ['video'], diary: ['diary', 'qzone-social'], speakup: ['speakup', 'purpose'], pet: ['pet'], mood: ['mood', 'memory'], memory: ['memory', 'persona'], song: ['song'], content: ['bili', 'douyin', 'heybox'], autotelic: ['autotelic'] }
     const modOn = (st, id) => (st.modules || []).some((m) => m.id === id && m.running)
+    const moduleSettingsTab = (m) => {
+      if (TABS.some((t) => t.id === m.id)) return m.id
+      const ownerTab = Object.entries(TAB_MODS).find(([, ids]) => ids.includes(m.id))
+      if (ownerTab) return ownerTab[0]
+      const tab = m.tab === 'persona' ? 'character' : m.tab
+      return tab && TABS.some((t) => t.id === tab) ? tab : 'ext:' + m.id
+    }
 
     // 两层导航：上面一排是分组，下面一排是这组里的页面；每组记住上次看的那页，Alt+K 查找功能
     // （分组导航的思路来自社区贡献的「导航布局」扩展，这里改成面板自己实现）
@@ -8044,7 +8051,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
     }
 
     /** 一个模块一行：开关、状态、报错，能复制来改 / 用回内置的 / 重新加载。 */
-    function ModuleRow({ m, draft, setModules, toast, reload }) {
+    function ModuleRow({ m, draft, setModules, toast, reload, go }) {
       const s = MOD_STATE(m)
       const [open, setOpen] = useState(false)
       const setMod = async (patch) => {
@@ -8081,6 +8088,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
             h('div', { style: { cursor: 'pointer' }, onClick: () => setOpen(!open) }, (open ? '▾ ' : '▸ ') + errs.length + ' 条报错：' + String(errs[0].message).split('\n')[0].slice(0, 120)),
             open ? h('div', { className: 'ab-code' }, errs.map((e) => (e.at ? new Date(e.at).toLocaleTimeString() + ' ' : '') + (e.label || '') + '：' + e.message).join('\n\n')) : null) : null,
           h('div', { className: 'acts' },
+            m.panel && m.running ? h(Btn, { small: true, kind: 'primary', onClick: () => go(moduleSettingsTab(m)) }, '打开设置') : null,
             m.builtin && !m.hasUser ? h(Btn, { small: true, onClick: () => act('/modules/fork', { id: m.id }, '复制好了'), title: '把这个内置模块的源码复制到 modules/' + m.id + '/，改了就替换内置的' }, '复制一份来改') : null,
             m.hasUser ? h(Btn, { small: true, onClick: () => post('/modules/open?id=' + encodeURIComponent(m.id)).then((r) => toast(r.message)) }, '打开文件夹') : null,
             m.hasUser ? h(Btn, { small: true, onClick: () => get('/modules/prompt?id=' + encodeURIComponent(m.id)).then((r) => copy(r.prompt, toast, '复制好了，粘给 DSH，把【】里那句换成你想要的')) }, '复制给 DSH 的话') : null,
@@ -8385,7 +8393,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
       const builtin = list.filter((m) => m.builtin)
       const mine = list.filter((m) => !m.builtin && !m.community)
       const fromCommunity = list.filter((m) => m.community)
-      const props = { draft, setModules, toast, reload: () => { reload(); load() } }
+      const props = { draft, setModules, toast, reload: () => { reload(); load() }, go }
       const create = async () => {
         const r = await post('/modules/create', { id: newId.trim(), name: newName.trim() })
         if (!r.ok) return toast(r.message, 'err')

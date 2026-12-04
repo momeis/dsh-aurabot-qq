@@ -20,3 +20,12 @@ test('ModuleRow 删除按钮覆盖社区模块与本地模块', () => {
   assert.ok(row.includes("m.builtin ? '删除副本' : '删除'"), '内置副本与自写模块的按钮文案')
   assert.ok(row.includes("confirm('把它的数据和设置也清掉吗？"), '删除前确认是否清数据和设置')
 })
+
+test('ModuleRow 为已运行且声明面板的模块提供设置入口', () => {
+  const row = readRow()
+  const source = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8')
+  assert.ok(row.includes('m.panel && m.running'), '未运行或没有自定义面板的模块不显示入口')
+  assert.ok(row.includes("go(moduleSettingsTab(m))"), '按钮导航到模块实际对应的设置页')
+  assert.ok(source.includes('reload: () => { reload(); load() }, go }'), 'Modules 要把导航回调传入 ModuleRow')
+  assert.ok(source.includes("return tab && TABS.some((t) => t.id === tab) ? tab : 'ext:' + m.id"), '自定义面板路由到 ext:<id> 页签')
+})

@@ -383,8 +383,8 @@ export function captureArgs({
        * 同一个文件**从头再放一遍**（社区实报：24 秒解 1955 帧、刷几十张图、
        * 反复叫醒、关窗也停不干净）。`scripts/sim.mjs` 也因此在最后一步抛异常。
        */
-      if (code === 0 && source?.kind === 'file') {
-        resolve({ frames: n, ms: Date.now() - t0, code, ended: true });
+      if (code === 0 && ['file', 'rtmp'].includes(source?.kind)) {
+        resolve({ frames: n, ms: Date.now() - t0, code, ended: true, sourceKind: source.kind });
         return;
       }
       if (code !== 0) {

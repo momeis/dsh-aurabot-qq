@@ -1,10 +1,35 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { rewriteImports } from '../src/core/modules.js'
 import seeNow from '../src/modules/see-now/index.js'
+import { resolvePython } from '../src/modules/see-now/portal-capture.js'
 
 const OWNER = '10001'
 
-function setup({ enabled = false, allOwner = true, imageToolBlock = async () => ({ type: 'image', attachment: { attachmentId: 'shot' } }), listCameraDevices = async () => ({ ok: true, platform: 'win32', devices: [] }), timers } = {}) {
+test('see-now fork manifest includes every flattened floating-window runtime asset', () => {
+  const files = seeNow.files
+  const names = files.map((file) => basename(file))
+  assert.equal(new Set(names).size, names.length, 'forked flat files must not collide by basename')
+  for (const file of files) {
+    assert.equal(existsSync(join('src', file)), true, `${file} exists`)
+  }
+  assert.ok(files.includes('modules/see-now/floating/window.py'))
+  assert.ok(files.includes('modules/see-now/floating/microphone.py'))
+  assert.ok(!files.some((file) => file.endsWith('.png')), 'fork copies text files with a source header')
+  const chatWindow = readFileSync('src/modules/see-now/chat-window.js', 'utf8')
+  const forkedChatWindow = rewriteImports(chatWindow, 'modules/see-now/chat-window.js',
+    new Set(['modules/see-now/index.js', ...files]))
+  assert.match(forkedChatWindow, /join\(dirname\(fileURLToPath\(import\.meta\.url\)\), 'window\.py'\)/)
+  assert.match(forkedChatWindow, /existsSync\(FLAT_WINDOW\) \? FLAT_WINDOW : NESTED_WINDOW/)
+  assert.doesNotMatch(forkedChatWindow, /new URL\('modules\/see-now\/window\.py'/)
+  const panelSource = readFileSync('src/modules/see-now/panel.js', 'utf8')
+  assert.doesNotThrow(() => new Function('React', 'h', 'ui', 'call', panelSource))
+  assert.match(panelSource, /允许屏幕采集/)
+})
+
+function setup({ enabled = false, allOwner = true, imageToolBlock = async () => ({ type: 'image', attachment: { attachmentId: 'shot' } }), listCameraDevices = async () => ({ ok: true, platform: 'win32', devices: [] }), createSeeNowAudio, createSeeNowChatWindow, pickScreenRegion, timers } = {}) {
   const settings = { enabled, fps: 2, quality: 'low' }
   const commands = new Map()
   const routes = new Map()
@@ -14,6 +39,7 @@ function setup({ enabled = false, allOwner = true, imageToolBlock = async () => 
   let toolBuilder
   let dispose
   let savedPatch = null
+  let captureOptions
   const hub = {
     sessions: () => sessions,
     turnSendersAllOwner: () => allOwner,
@@ -34,6 +60,7 @@ function setup({ enabled = false, allOwner = true, imageToolBlock = async () => 
   const api = {
     config: () => config,
     settings: () => settings,
+    dataDir: (...parts) => ['test-module-data', 'see-now', ...parts].join('/'),
     isOwner: (id) => String(id) === OWNER,
     core: { hub, mutes: { muted: () => false }, http: { body: async (req) => req.body, send: () => {} } },
     dsh: {},
@@ -50,11 +77,15 @@ function setup({ enabled = false, allOwner = true, imageToolBlock = async () => 
     findFfmpeg: (configured) => configured || 'ffmpeg.exe',
     imageToolBlock,
     listCameraDevices,
-    createSeeNowCapture: () => capture,
+    createSeeNowCapture: (options) => { captureOptions = options; return capture },
+    ...(createSeeNowAudio ? { createSeeNowAudio } : {}),
+    ...(createSeeNowChatWindow ? { createSeeNowChatWindow } : {}),
+    ...(pickScreenRegion ? { pickScreenRegion } : {}),
     ...(timers ? { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout } : {}),
   })
   return {
-    settings, commands, routes, hub, sessions, exports, received, config, capture, configListeners, api, get savedPatch() { return savedPatch }, dispose: () => dispose?.(),
+    settings, commands, routes, hub, sessions, exports, received, config, capture, configListeners, api,
+    get captureOptions() { return captureOptions }, get savedPatch() { return savedPatch }, dispose: () => dispose?.(),
     build: (kind, chatId, userId) => {
       const tools = toolBuilder({ chat: { kind, chatId, userId }, sessionId: 's1' })
       return tools == null ? [] : Array.isArray(tools) ? tools : [tools]
@@ -138,11 +169,83 @@ test('see_now returns an attachment to the model and denies it if owner changes 
 
 test('module exposes status only to the panel and disposes the capture session', async () => {
   const s = setup({ enabled: true })
+  assert.equal(s.captureOptions.portalTokenPath, 'test-module-data/see-now/portal-token.json')
+  assert.ok(s.captureOptions.portalPythonPath)
   assert.deepEqual(s.routes.get('/see-now/status').options, { access: 'panel' })
   const response = s.routes.get('/see-now/status').handler()
   assert.equal(response.ok, true)
   assert.equal(s.exports.capture, undefined, 'mutable capture controller is not exported to other modules')
   await s.dispose()
+})
+
+test('panel can enable the default-off permission, while enabling still requires owner and safe global config', async () => {
+  const s = setup()
+  const route = s.routes.get('/see-now/action').handler
+  assert.equal(s.settings.enabled, false)
+  assert.equal((await route({ body: { action: 'start' } })).ok, false)
+  assert.equal((await route({ body: { action: 'configure', enabled: true } })).ok, true)
+  assert.equal(s.settings.enabled, true)
+
+  s.settings.enabled = false
+  assert.equal((await route({ body: { action: 'configure', enabled: true, fps: 9 } })).ok, false,
+    'permission exception cannot be combined with other settings')
+  assert.equal(s.settings.enabled, false)
+
+  s.config.safeMode = true
+  assert.equal((await route({ body: { action: 'configure', enabled: true } })).ok, false)
+  assert.equal(s.settings.enabled, false)
+
+  s.config.safeMode = false
+  assert.equal((await route({ body: { action: 'configure', enabled: true, region: '1,2,30,40' } })).ok, false)
+  assert.equal(s.settings.enabled, false)
+
+  s.config.enabled = false
+  assert.equal((await route({ body: { action: 'configure', enabled: true } })).ok, false)
+  assert.equal(s.settings.enabled, false)
+
+  // Revocation remains available even after a global safety switch is engaged.
+  s.settings.enabled = true
+  s.config.safeMode = true
+  assert.equal((await route({ body: { action: 'configure', enabled: false } })).ok, true)
+  assert.equal(s.settings.enabled, false)
+
+  s.config.safeMode = false
+  s.config.enabled = true
+  s.api.isOwner = () => false
+  assert.equal((await route({ body: { action: 'configure', enabled: true } })).ok, false)
+  assert.equal(s.settings.enabled, false)
+})
+
+test('screen region picker Python default follows platform and honors explicit environment path', () => {
+  assert.equal(resolvePython({ env: {}, platform: 'win32' }), 'python')
+  assert.equal(resolvePython({ env: {}, platform: 'linux' }), 'python3')
+  assert.equal(resolvePython({ env: { DSH_PYTHON_PATH: 'custom-python' }, platform: 'win32' }), 'custom-python')
+})
+
+test('region picker receives the configured Python, persists the selected region, and rechecks permission', async () => {
+  let options
+  const s = setup({ enabled: true, pickScreenRegion: async (value) => { options = value; return { ok: true, region: { x: 1, y: 2, w: 300, h: 200 } } } })
+  s.settings.source = 'screen'
+  s.settings.chatPython = 'custom-python'
+  s.capture.state = () => ({ streamSize: { width: 1920, height: 1080 } })
+  const result = await s.routes.get('/see-now/action').handler({ body: { action: 'pick-region' } })
+  assert.equal(result.ok, true)
+  assert.deepEqual(options.streamSize, { width: 1920, height: 1080 })
+  assert.equal(options.pythonPath, 'custom-python')
+  assert.equal(s.savedPatch.region, '1,2,300,200')
+})
+
+test('region picker discards a selection if screen permission changes while it is open', async () => {
+  let finishPicker
+  const s = setup({ enabled: true, pickScreenRegion: () => new Promise((resolve) => { finishPicker = resolve }) })
+  s.settings.source = 'screen'
+  const pending = s.routes.get('/see-now/action').handler({ body: { action: 'pick-region' } })
+  await Promise.resolve()
+  s.settings.enabled = false
+  finishPicker({ ok: true, region: { x: 1, y: 2, w: 300, h: 200 } })
+  const result = await pending
+  assert.equal(result.ok, false)
+  assert.equal(s.savedPatch, null)
 })
 
 test('permission removal stops capture and changing configured ffmpeg updates the session', async () => {
@@ -218,6 +321,37 @@ test('camera device route returns local devices only when permission is active',
   assert.deepEqual(await route.handler(), { ok: true, platform: process.platform, devices: [{ name: 'Camera', value: 'Camera' }] })
   s.settings.enabled = false
   assert.equal((await route.handler()).ok, false)
+})
+
+test('audio device route and controls require permission and expose local caption status', async () => {
+  let starts = 0
+  let stops = 0
+  const audio = {
+    start: async () => { starts += 1; return { ok: true } },
+    stop: async () => { stops += 1; return { ok: true } },
+    state: () => ({ supported: true, running: starts > stops }),
+    recent: () => [{ from: 1, to: 2, text: 'subtitle' }],
+    between: () => [],
+    configure() {},
+    listDevices: async () => ({ ok: true, devices: [{ name: 'Speakers', default: true }] }),
+  }
+  const s = setup({ enabled: true, createSeeNowAudio: () => audio })
+  const deviceRoute = s.routes.get('/see-now/audio-devices')
+  assert.deepEqual(deviceRoute.options, { access: 'panel' })
+  assert.deepEqual(await deviceRoute.handler(), { ok: true, devices: [{ name: 'Speakers', default: true }] })
+
+  s.settings.captionsEnabled = true
+  const action = s.routes.get('/see-now/action')
+  assert.equal((await action.handler({ body: { action: 'audio_start' } })).ok, true)
+  assert.equal((await action.handler({ body: { action: 'audio_stop' } })).ok, true)
+  assert.equal(starts, 1)
+  assert.equal(stops, 1)
+  assert.deepEqual(s.routes.get('/see-now/status').handler().audio.recent, [{ from: 1, to: 2, text: 'subtitle' }])
+
+  s.settings.enabled = false
+  assert.equal((await deviceRoute.handler()).ok, false)
+  assert.equal((await action.handler({ body: { action: 'audio_start' } })).ok, false)
+  assert.equal(starts, 1)
 })
 
 test('panel configure rejects a stale request after screen permission is revoked', async () => {

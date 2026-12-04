@@ -41,6 +41,26 @@ test('camera inputs use explicit devices on Windows and macOS', () => {
   assert.equal(cameraArgs.at(-1), '-')
 })
 
+test('OBS virtual camera and RTMP loopback inputs use explicit FFmpeg sources', () => {
+  assert.deepEqual(sourceArgs({ kind: 'obs', device: 'OBS Virtual Camera' }, { platform: 'win32', fps: 8 }), [
+    '-rtbufsize', '256M', '-f', 'dshow', '-i', 'video=OBS Virtual Camera',
+  ])
+  const rtmp = sourceArgs({ kind: 'rtmp', url: 'rtmp://127.0.0.1:19350/live/see-now' }, { platform: 'linux' })
+  assert.deepEqual(rtmp, ['-listen', '1', '-i', 'rtmp://127.0.0.1:19350/live/see-now'])
+  const args = captureArgs({ source: { kind: 'rtmp', url: 'rtmp://127.0.0.1:19350/live/see-now' }, width: 798, height: 450, fps: 4, platform: 'linux' })
+  assert.ok(args.includes('0:v:0'))
+  assert.ok(args.includes('-an'))
+})
+
+test('local video source uses realtime pacing only when requested and restricts FFmpeg protocols', () => {
+  const realtime = sourceArgs({ kind: 'file', path: 'C:\\videos\\clip.mp4', realtime: true }, { platform: 'win32' })
+  assert.ok(realtime.includes('-re'))
+  assert.ok(realtime.includes('file'))
+  assert.ok(!realtime.includes('http'))
+  const fast = sourceArgs({ kind: 'file', path: '/tmp/clip.mp4', realtime: false }, { platform: 'linux' })
+  assert.ok(!fast.includes('-re'))
+})
+
 test('see-now token canvas stays within requested budget', () => {
   assert.equal(imageTokens(0, 100), 0)
   assert.ok(imageTokens(798, 450) > 0)
