@@ -29,7 +29,7 @@ test('see-now fork manifest includes every flattened floating-window runtime ass
   assert.match(panelSource, /允许屏幕采集/)
 })
 
-function setup({ enabled = false, allOwner = true, imageToolBlock = async () => ({ type: 'image', attachment: { attachmentId: 'shot' } }), listCameraDevices = async () => ({ ok: true, platform: 'win32', devices: [] }), createSeeNowAudio, createSeeNowChatWindow, pickScreenRegion, timers } = {}) {
+function setup({ enabled = false, allOwner = true, imageToolBlock = async () => ({ type: 'image', attachment: { attachmentId: 'shot' } }), listCameraDevices = async () => ({ ok: true, platform: 'win32', devices: [] }), createSeeNowAudio, createSeeNowChatWindow, pickScreenRegion, modelVision, askModel, listModels, timers } = {}) {
   const settings = { enabled, fps: 2, quality: 'low' }
   const commands = new Map()
   const routes = new Map()
@@ -62,7 +62,13 @@ function setup({ enabled = false, allOwner = true, imageToolBlock = async () => 
     settings: () => settings,
     dataDir: (...parts) => ['test-module-data', 'see-now', ...parts].join('/'),
     isOwner: (id) => String(id) === OWNER,
-    core: { hub, mutes: { muted: () => false }, http: { body: async (req) => req.body, send: () => {} } },
+    core: {
+      hub, mutes: { muted: () => false },
+      http: { body: async (req) => req.body, send: () => {} },
+      ask: askModel || (async () => '屏幕上显示桌面。'),
+      listModels: listModels || (async () => []),
+    },
+    ask: askModel || (async () => '屏幕上显示桌面。'),
     dsh: {},
     log: { info() {}, warn() {}, debug() {}, error() {} },
     command: (spec) => commands.set(spec.name, spec),
@@ -78,6 +84,7 @@ function setup({ enabled = false, allOwner = true, imageToolBlock = async () => 
     imageToolBlock,
     listCameraDevices,
     createSeeNowCapture: (options) => { captureOptions = options; return capture },
+    ...(modelVision ? { modelVision } : {}),
     ...(createSeeNowAudio ? { createSeeNowAudio } : {}),
     ...(createSeeNowChatWindow ? { createSeeNowChatWindow } : {}),
     ...(pickScreenRegion ? { pickScreenRegion } : {}),
@@ -165,6 +172,37 @@ test('see_now returns an attachment to the model and denies it if owner changes 
   const rejected = await staleTool.execute({ action: 'peek' })
   assert.equal(rejected.ok, false)
   assert.match(rejected.message, /身份或屏幕读取许可已变化/)
+})
+
+test('see-now panel lists vision models and a configured model turns screenshots into text before chat handoff', async () => {
+  let visionRequest
+  const s = setup({ enabled: true,
+    modelVision: async () => true,
+    askModel: async (request) => { visionRequest = request; return '窗口中显示测试页面。' },
+  })
+  s.settings.visionModel = { provider: 'vision-provider', model: 'vision-model' }
+  const tool = s.build('private', `private:${OWNER}`, OWNER)[0]
+  const result = await tool.execute({ action: 'peek' })
+  assert.equal(result.ok, true)
+  assert.equal(result.image, undefined, 'pure-text chat should receive the description, not the screenshot')
+  assert.match(result.message, /窗口中显示测试页面/)
+  assert.deepEqual(visionRequest.model, s.settings.visionModel)
+  assert.equal(visionRequest.images[0].mediaType, 'image/png')
+  const panelSource = readFileSync('src/modules/see-now/panel.js', 'utf8')
+  assert.match(panelSource, /call\('\/see-now\/models'\)/)
+  assert.match(panelSource, /model\.vision !== false/)
+  const modelRoute = s.routes.get('/see-now/models')
+  assert.ok(modelRoute)
+  assert.deepEqual(await modelRoute.handler(), { ok: true, list: [] })
+})
+
+test('screen vision model setting can be saved and cleared in the panel', async () => {
+  const s = setup({ enabled: true })
+  const action = s.routes.get('/see-now/action').handler
+  assert.equal((await action({ body: { action: 'configure', visionModel: { provider: 'p', model: 'm' } } })).ok, true)
+  assert.deepEqual(s.settings.visionModel, { provider: 'p', model: 'm' })
+  assert.equal((await action({ body: { action: 'configure', visionModel: { provider: '', model: '' } } })).ok, true)
+  assert.deepEqual(s.settings.visionModel, { provider: '', model: '' })
 })
 
 test('module exposes status only to the panel and disposes the capture session', async () => {

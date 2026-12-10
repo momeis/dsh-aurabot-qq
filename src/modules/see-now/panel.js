@@ -13,6 +13,8 @@ return function SeeNowPanel({ settings, reload, toast }) {
   const [chatPython, setChatPython] = useState(settings.chatPython || '')
   const [micPython, setMicPython] = useState(settings.micPython || '')
   const [micDevice, setMicDevice] = useState(settings.micDevice || '')
+  const [visionModels, setVisionModels] = useState([])
+  const [visionModelsError, setVisionModelsError] = useState('')
   const [audioDevices, setAudioDevices] = useState([])
   const [audioDeviceMessage, setAudioDeviceMessage] = useState('')
   const [discoveringAudio, setDiscoveringAudio] = useState(false)
@@ -102,6 +104,15 @@ return function SeeNowPanel({ settings, reload, toast }) {
   useEffect(() => { setChatPython(settings.chatPython || '') }, [settings.chatPython])
   useEffect(() => { setMicPython(settings.micPython || '') }, [settings.micPython])
   useEffect(() => { setMicDevice(settings.micDevice || '') }, [settings.micDevice])
+  useEffect(() => {
+    let current = true
+    call('/see-now/models').then((result) => {
+      if (!current) return
+      setVisionModels(Array.isArray(result?.list) ? result.list.filter((model) => model.vision !== false) : [])
+      setVisionModelsError(result?.ok === false ? result.message || '读取模型列表失败' : '')
+    }).catch((e) => { if (current) setVisionModelsError(String(e?.message || e)) })
+    return () => { current = false }
+  }, [])
 
   useEffect(() => {
     if (settings.captionsEnabled === true) discoverAudioDevices()
@@ -182,6 +193,22 @@ return function SeeNowPanel({ settings, reload, toast }) {
   }
 
   const enabled = settings.enabled === true
+  const selectedVisionModel = settings.visionModel || { provider: '', model: '' }
+  const selectedVisionModelValue = selectedVisionModel.provider && selectedVisionModel.model
+    ? `${selectedVisionModel.provider}::${selectedVisionModel.model}` : ''
+  const visionModelKey = (model) => `${model.provider}::${model.model}`
+  const visionModelOptions = [
+    { value: '', label: '跟随项目模型设置', desc: '使用全局识图模型或当前聊天模型' },
+    ...visionModels.map((model) => ({
+      value: visionModelKey(model),
+      label: `${model.name || model.model}${model.vision === true ? '（支持看图）' : '（能力未声明）'}`,
+      desc: model.provider,
+      group: model.provider,
+    })),
+  ]
+  if (selectedVisionModelValue && !visionModelOptions.some((option) => option.value === selectedVisionModelValue)) {
+    visionModelOptions.push({ value: selectedVisionModelValue, label: selectedVisionModel.model, desc: `${selectedVisionModel.provider}（当前未出现在模型列表中）` })
+  }
   const running = status?.running === true
   const watching = status?.watching === true
   const canConfigure = busy === ''
@@ -238,6 +265,23 @@ return function SeeNowPanel({ settings, reload, toast }) {
         h('div', { className: 'ab-ctl' },
           h('input', { className: 'ab-input', value: chatPython, onChange: (e) => setChatPython(e.target.value), placeholder: 'Windows: python；macOS/Linux: python3（也用于屏幕区域拖框）' }),
           h(ui.Btn, { disabled: !canConfigure || chatPython === String(settings.chatPython || ''), onClick: () => updateSetting('chatPython', chatPython.trim()) }, '保存路径'))),
+      h('div', { className: 'ab-row' },
+        h('div', { className: 'ab-label' }, h('b', null, '屏幕识图模型')),
+        h('div', { className: 'ab-ctl' }, h(ui.Select, {
+          value: selectedVisionModelValue,
+          ariaLabel: '屏幕识图模型',
+          options: visionModelOptions,
+          disabled: !canConfigure,
+          onChange: (value) => {
+            const [provider, ...model] = String(value || '').split('::')
+            updateSetting('visionModel', value ? { provider, model: model.join('::') } : { provider: '', model: '' })
+          },
+        }))),
+      h('p', { className: 'ab-note' }, visionModelsError
+        ? `无法读取模型清单：${visionModelsError}。可重试刷新面板，或保留当前已保存的模型。`
+        : selectedVisionModelValue
+          ? '取图、持续观察和 see_now 工具会先交给这个模型识图，再把画面描述交给当前聊天模型。识图失败时会取消这次交付。'
+          : '留空时沿用项目全局识图模型；若未配置，则按当前聊天模型的视觉能力处理。'),
       h('div', { className: 'ab-row' },
         h('div', { className: 'ab-label' }, h('b', null, '麦克风 Python 路径')),
         h('div', { className: 'ab-ctl' },
