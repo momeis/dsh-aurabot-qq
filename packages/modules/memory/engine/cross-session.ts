@@ -208,7 +208,7 @@ export function buildCrossSessionBackdrop(
         score: topScore,
         latestAt: digest.latestAt,
         count: scored.length,
-        block: `【${digest.title} · 相关见闻】\n${lines.join('\n')}`,
+        block: `【${digest.title} · 见闻】\n${lines.join('\n')}`,
       })
     }
     if (!matchedBlocks.length) return { text: '', groupCount: 0, entryCount: 0, mode: 'none' }
@@ -218,7 +218,7 @@ export function buildCrossSessionBackdrop(
     const text =
       '（下面是你最近在其他群里记住的相关关键信息，属于你自己的见闻 —— **不是主人发给你的消息**，别当成主人在跟你说话。' +
       '聊到相关内容时直接自然答复即可，不必特意说「我看到别的群」；群里私事别主动外泄。' +
-      '如需核对某群更完整的原始聊天记录，可按需调用 aura-tool-search_chatlog 或 aura-tool-chat_history。）\n' +
+      '要核对原始记录可调用 aura-tool-search_chatlog 或 aura-tool-chat_history。）\n' +
       picked.map((item) => item.block).join('\n\n') +
       '\n【以上是最近其他群的相关信息】'
     return { text, groupCount: picked.length, entryCount, mode: 'on-demand' }
@@ -260,20 +260,20 @@ export function buildCrossSessionBackdrop(
         ? `${digest.smallTalkSpeakers.join('、')}等人`
         : '群友'
       lines.push(
-        `· [闲聊概览] ${speakers}寒暄/打招呼等日常水群（${digest.smallTalkCount} 条已概括）`,
+        `· [闲聊概览] ${speakers}日常寒暄（${digest.smallTalkCount} 条已概括）`,
       )
     }
     if (!lines.length) continue
     const count = facts.length + info.length
     totalEntries += Math.max(1, count)
-    blocks.push(`【${digest.title} · 见闻摘要】\n${lines.join('\n')}`)
+    blocks.push(`【${digest.title} · 见闻】\n${lines.join('\n')}`)
   }
 
   if (!blocks.length) return { text: '', groupCount: 0, entryCount: 0, mode: 'none' }
   const text =
     '（下面是你最近在几个群里经历过的要点与关键信息，属于你自己的见闻 —— **不是主人发给你的消息**，别当成主人在跟你说话。' +
     '对方提到群里的事时，就像回忆自己白天的经历一样接着说下去，不用特意说「我看到了」「我知道了」；' +
-    '群里的私事也别主动往外讲。如需核对某群完整原始记录，可按需调用 aura-tool-search_chatlog 或 aura-tool-chat_history。）\n' +
+    '群里的私事也别主动往外讲。要核对原始记录可调用 aura-tool-search_chatlog 或 aura-tool-chat_history。）\n' +
     blocks.join('\n\n') +
     '\n【以上是最近群里的情况】'
   return { text, groupCount: blocks.length, entryCount: totalEntries, mode: 'explicit' }

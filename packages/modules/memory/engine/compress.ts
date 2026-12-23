@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { selfName } from '../../../../src/persona/personas.ts'
 import { tierDays } from './query/rules.ts'
-import type { MemoryItem } from '../../../../src/types/memory.ts'
+import type { MemoryEvidence, MemoryItem } from '../../../../src/types/memory.ts'
 import type { CompressDetailsOptions } from './types.ts'
 import {
   isCurrent,
@@ -15,6 +15,7 @@ import {
   COMPRESS,
   compressionClusters,
   parseAbstract,
+  parseAbstractAnchors,
   checkAbstractText,
 } from './query/query.ts'
 
@@ -400,11 +401,11 @@ export function createCompression(deps: Record<string, any>) {
           module: 'memory',
           usageTask: '压缩长期印象',
           cfg: getConfig(),
-          system: `你是「${selfName(getConfig())}」。下面是你记得的一些具体的事（带时间）。请把它们概括成 1~2 句「长期印象」——更像人对另一个人的关系和感受的总结（例如「主人很疼你，总惦记你爱吃的东西」），而不是流水账。只依据给出的内容，不要编造没发生的事，不要写具体日期、数字、金额；语气自然。只输出 JSON：{"text":"..."}`,
+          system: `你是「${selfName(getConfig())}」。下面是你记得的一些具体的事（带时间和 #编号）。请把它们概括成 1~2 句「长期印象」——更像人对另一个人的关系和感受的总结（例如「主人很疼你，总惦记你爱吃的东西」），而不是流水账。只依据给出的内容，不要编造没发生的事，不要写没有依据的日期、数字、金额；保留能落回原话的细节或场景，用具体事件支撑感受；不要只写空泛性格结论；语气自然。只输出 JSON：{"text":"...","anchors":["#id1","#id2"]}，anchors 从输入行的 #编号 里选最多 3 个最能支撑这句话的依据，没有就写 []。`,
           text: cluster.items
             .map(
               (m) =>
-                `- [${whenText(saidTime(m), now)}] ${m.aboutName ? '[' + m.aboutName + '] ' : ''}${m.text}`,
+                `- #${m.id} [${whenText(saidTime(m), now)}] ${m.aboutName ? '[' + m.aboutName + '] ' : ''}${m.text}`,
             )
             .join('\n'),
           maxTokens: 400,
@@ -429,7 +430,11 @@ export function createCompression(deps: Record<string, any>) {
         continue
       }
       try {
-        if (commitAbstract(cluster, check.text, now)) created++
+        const anchorIds = parseAbstractAnchors(
+          out,
+          fresh.map((m) => String(m.id)),
+        )
+        if (commitAbstract(cluster, check.text, now, anchorIds)) created++
       } catch (error) {
         log.warn('写入长期印象失败：', error.message)
       }
@@ -437,7 +442,61 @@ export function createCompression(deps: Record<string, any>) {
     return { clusters: clusters.length, calls, created }
   }
 
-  function commitAbstract(cluster, text, now = Date.now()) {
+  // 印象的底稿：被压掉的源条目原话各留一句，随印象一起存着（有上限）。压歪了还能翻回来对照。
+  const ARCHIVE_TEXT_CAP = 3000
+  function evidenceOf(m: MemoryItem): MemoryEvidence {
+    const entry: MemoryEvidence = { text: String(m.text || '').trim() }
+    const quote = String(m.quote || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (quote) entry.quote = quote
+    const at = saidTime(m)
+    if (at) entry.saidAt = Number(at)
+    if (m.speaker) entry.speaker = String(m.speaker)
+    if (m.chatId) entry.chatId = String(m.chatId)
+    return entry
+  }
+  function pickEvidence(live: MemoryItem[], anchorIds: string[] = []): MemoryEvidence[] {
+    const chosen: MemoryItem[] = []
+    const ids = Array.isArray(anchorIds) ? anchorIds.map(String) : []
+    for (const id of ids) {
+      if (chosen.length >= 3) break
+      const m = live.find((x) => String(x.id) === id && rememberedItem(x))
+      if (m && !chosen.includes(m)) chosen.push(m)
+    }
+    if (!chosen.length) {
+      const ranked = live
+        .filter((m) => rememberedItem(m))
+        .slice()
+        .sort(
+          (a, b) =>
+            (Number(b.importance) || 0) - (Number(a.importance) || 0) ||
+            (Number(saidTime(b)) || 0) - (Number(saidTime(a)) || 0),
+        )
+      for (const m of ranked) {
+        if (chosen.length >= 2) break
+        if (!chosen.includes(m)) chosen.push(m)
+      }
+    }
+    return chosen.map(evidenceOf)
+  }
+  function archiveOriginal(items) {
+    const parts = []
+    let used = 0
+    for (const m of items) {
+      const text = String(m.text || '').trim()
+      if (!text) continue
+      if (used + text.length + 1 > ARCHIVE_TEXT_CAP) {
+        parts.push('…')
+        break
+      }
+      parts.push(text)
+      used += text.length + 1
+    }
+    return parts.join('\n')
+  }
+
+  function commitAbstract(cluster, text, now = Date.now(), anchorIds: string[] = []) {
     const s = load()
     const group = cluster.scope === 'group'
     if (!rememberedItem(cluster)) return false
@@ -474,6 +533,9 @@ export function createCompression(deps: Record<string, any>) {
       hits: 0,
       tier: 'core',
       abstractOf: live.map((m) => String(m.id)),
+      evidence: pickEvidence(live, anchorIds),
+      // 底稿：源条目原话拼一份随身带着，压歪了还能翻回来
+      originalTexts: archiveOriginal(live),
     }
     if (group) item.scope = 'group'
     for (const m of live) {

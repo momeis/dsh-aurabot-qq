@@ -315,7 +315,7 @@ export function createVectorIndex({
   }
 
   function validItem(it) {
-    if (!it || it.invalidAt) return false
+    if (!it || !it.id) return false
     const v = data.items[it.id]
     const proof = meta.items[it.id]
     const text = String(it.text || '')
@@ -384,7 +384,7 @@ export function createVectorIndex({
 
   function prune(items) {
     const live = new Map(
-      (items || []).filter((it) => it && it.id && !it.invalidAt).map((it) => [it.id, it]),
+      (items || []).filter((it) => it && it.id).map((it) => [it.id, it]),
     )
     let changed = false
     for (const id of Object.keys(data.items)) {
@@ -416,7 +416,7 @@ export function createVectorIndex({
         const batch: Array<{ id: string; text: string }> = (items || [])
           .filter(
             (it) =>
-              it && it.id && !it.invalidAt && String(it.text || '').trim() && !data.items[it.id],
+              it && it.id && String(it.text || '').trim() && !data.items[it.id],
           )
           .slice(0, c.batchSize)
           .map((it) => ({ id: it.id, text: it.text }))
@@ -424,7 +424,7 @@ export function createVectorIndex({
         const vectors = await embed(batch.map((it) => it.text))
         if (vectors.length !== batch.length || !current(c)) return
         const live = new Map<string, any>(
-          (latest() || []).filter((it) => it && !it.invalidAt).map((it) => [it.id, it]),
+          (latest() || []).filter((it) => it && it.id).map((it) => [it.id, it]),
         )
         prune([...live.values()])
         data.dims = vectors[0].length

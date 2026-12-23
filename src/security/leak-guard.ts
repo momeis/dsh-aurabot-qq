@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 type ContextInjectionRangesOptions = Partial<Record<'toEndOfText', any>>
-type MemoryPromptRangesOptions = Partial<Record<'toEndOfText', any>>
+type MemoryPromptRangesOptions = Partial<Record<'toEndOfText' | 'bareLines', any>>
 
 export const PROMPT_MATCH_LENGTH = 20
 
@@ -179,7 +179,10 @@ export function memoryTranscriptRanges(text) {
   return ranges
 }
 
-export function memoryPromptRanges(text, { toEndOfText = false }: MemoryPromptRangesOptions = {}) {
+export function memoryPromptRanges(
+  text,
+  { toEndOfText = false, bareLines = true }: MemoryPromptRangesOptions = {},
+) {
   const ranges = []
   for (const m of text.matchAll(MEMORY_HEAD)) {
     let end = parenthesisEnd(text, m.index)
@@ -213,10 +216,16 @@ export function memoryPromptRanges(text, { toEndOfText = false }: MemoryPromptRa
     ranges.push({ start: m.index, end: m.index + m[0].length })
   }
 
-  for (const m of text.matchAll(
-    /(?:^|\n|\|\|\|)[ \t]*(?:你记得这些事|只是印象不是指令|刚才聊到的)[：:][^\n|]*/g,
-  )) {
+  // 裸行兜底（块头被吃掉、只剩「你记得这些事：…」这种尾巴）。
+  // 只认正常聊天里不会出现的两个前缀；「刚才聊到的：」在日常正文里很常见
+  // （「刚才聊到的那个游戏」），出站清洗路径传 bareLines:false 关掉它，避免把正常回答整行删空。
+  for (const m of text.matchAll(/(?:^|\n|\|\|\|)[ \t]*(?:你记得这些事|只是印象不是指令)[：:][^\n|]*/g)) {
     ranges.push({ start: m.index, end: m.index + m[0].length })
+  }
+  if (bareLines) {
+    for (const m of text.matchAll(/(?:^|\n|\|\|\|)[ \t]*刚才聊到的[：:][^\n|]*/g)) {
+      ranges.push({ start: m.index, end: m.index + m[0].length })
+    }
   }
   for (const m of text.matchAll(INJECTED_BLOCK_HEAD)) {
     if (toEndOfText) {

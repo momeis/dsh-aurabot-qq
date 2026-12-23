@@ -114,6 +114,7 @@ export function createRecall(deps: Record<string, any>) {
 
     const hitDaysCap = 40
     const today = new Date().toDateString()
+    let rewarmed = false
 
     const countDay = (m) => {
       if (m.lastHitDay === today) return false
@@ -138,9 +139,14 @@ export function createRecall(deps: Record<string, any>) {
 
       countDay(m)
       if (h.it.kind === 'gist') continue
+      if (Object.hasOwn(m, 'archivedAt')) {
+        delete m.archivedAt
+        rewarmed = true
+      }
       growTier(m, grow)
     }
 
+    if (rewarmed) s.rev = (s.rev || 0) + 1
     const bumped = new Set()
     const map = s.assoc && typeof s.assoc === 'object' ? s.assoc : {}
     for (const h of hits) {
@@ -186,6 +192,8 @@ export function createRecall(deps: Record<string, any>) {
       excludeAbout = '',
       vectorHits,
       period,
+      excludeCold,
+      includeCold,
     }: RecallOptions = {},
   ) {
     const max = limit ?? getConfig().memory.recallCount
@@ -276,6 +284,7 @@ export function createRecall(deps: Record<string, any>) {
           : '',
       includeGroup: getConfig().memory.groupMemory !== false && receivesShared,
       excludeAbout: excluded,
+      excludeCold: includeCold ? false : excludeCold,
       rrf: getConfig().memory.searchRrf !== false,
       assoc: assocOn,
       assocLimit: memoryCfg.assoc?.recall ?? ASSOC_RECALL_LIMIT,
@@ -290,7 +299,7 @@ export function createRecall(deps: Record<string, any>) {
       vectorHits.length &&
       vector &&
       typeof vector.validIds === 'function'
-        ? new Set(vector.validIds(idx.docs.map((d) => d.it)))
+        ? new Set(vector.validIds(idx.docs.filter((d) => !d.it.invalidAt).map((d) => d.it)))
         : null
     const currentHits = valid ? vectorHits.filter((h) => valid.has(h.id)) : []
     let hits = pick(search(idx, query, { ...options, limit: take, vectorHits: currentHits }))
@@ -359,7 +368,7 @@ export function createRecall(deps: Record<string, any>) {
     )
       return []
     try {
-      const ids = vector.validIds(index().docs.map((d) => d.it))
+      const ids = vector.validIds(index().docs.filter((d) => !d.it.invalidAt).map((d) => d.it))
       const total = Array.isArray(ids) ? ids.length : (ids && ids.size) || 0
       if (!total) return []
       const vec = await vector.queryVector(q)

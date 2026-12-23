@@ -5,6 +5,7 @@ import { selfName } from '../../../../src/persona/personas.ts'
 import { isFactTier, isPermanentTier } from './query/rules.ts'
 import type { ConsolidateOptions } from './types.ts'
 import { isCurrent, shouldForget, RETENTION_BASE } from './query/query.ts'
+import { sweepCold } from './layers.ts'
 import { isMemoryConflict } from './store/store.ts'
 
 export const EXTRACT_LIMIT = 12
@@ -460,23 +461,26 @@ export function createConsolidation(deps: Record<string, any>, shared: Consolida
         log.warn('压缩记忆出错：', error.message)
       }
       const s = load()
+      const archivedBefore = new Set((s.items || []).filter((m) => m.archivedAt).map((m) => m.id))
+      const coldArchived = sweepCold(s, Date.now(), getConfig().memory).archived
 
       const before = s.items.length
       for (const [qq, state] of Object.entries(s.shortTerm || {}))
         if (!shortTermFresh(state)) delete s.shortTerm[qq]
 
       s.items = s.items.filter((m) =>
-        isCurrent(m) && Number.isInteger(m.tier) && Number(m.tier) >= 0 && Number(m.tier) <= 3
+        (m.archivedAt && !archivedBefore.has(m.id)) ||
+        (isCurrent(m) && Number.isInteger(m.tier) && Number(m.tier) >= 0 && Number(m.tier) <= 3
           ? true
           : !shouldForget(
               m,
               Date.now(),
               getConfig().memory.eventExpireDays ?? 90,
               getConfig().memory.retentionBase ?? RETENTION_BASE,
-            ),
+            )),
       )
       const forgot = before - s.items.length
-      if (forgot) s.rev = (s.rev || 0) + 1
+      if (forgot || coldArchived) s.rev = (s.rev || 0) + 1
       s.lastConsolidate = {
         day: today,
         at: Date.now(),
@@ -486,6 +490,7 @@ export function createConsolidation(deps: Record<string, any>, shared: Consolida
         forgot,
         profiles,
         compressed,
+        coldArchived,
       }
       save(s)
       log.info(
@@ -498,7 +503,8 @@ export function createConsolidation(deps: Record<string, any>, shared: Consolida
         insights === 0 &&
         profiles === 0 &&
         forgot === 0 &&
-        compressed === 0
+        compressed === 0 &&
+        coldArchived === 0
       const summaryMessage = noNewLogs
         ? '目前还没有新的未整理聊天记录'
         : `整理好了：新增或更新 ${added} 条记忆，更新 ${insights} 份相处经验、${profiles} 份人物小档案${forgot ? `，忘掉 ${forgot} 条旧的` : ''}${compressed ? `，压缩出 ${compressed} 条长期印象` : ''}`
@@ -510,9 +516,10 @@ export function createConsolidation(deps: Record<string, any>, shared: Consolida
         forgot,
         profiles,
         compressed,
+        coldArchived,
         budgetExhausted,
         incomplete: batches >= EXTRACT_LIMIT || compressionPending,
-        message: summaryMessage,
+        message: coldArchived ? `${summaryMessage}（沉底 ${coldArchived} 条）` : summaryMessage,
       }
     } catch (error) {
       log.warn('整理临时记忆失败：', error.message)

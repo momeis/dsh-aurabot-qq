@@ -391,6 +391,7 @@ export async function apply(ctx, config) {
     personMeta: (qq, bot?: BotRef) => storeFor(bot).personMeta(qq),
     syncAllPersonCards: (bot?: BotRef) => storeFor(bot).syncAllPersonCards(),
     organizeMemory: (chatId: string) => storeFor(chatId).organizeMemory(chatId),
+    prepareHandoff: (chatId: string) => storeFor(chatId).prepareHandoff(chatId),
     tick: tickAll,
     handleCommand,
     setNoMemory,
@@ -502,6 +503,16 @@ export async function apply(ctx, config) {
       if (!info || !info.chat || info.chat.kind === 'system' || !Array.isArray(content))
         return content
       const botMemory = storeFor(info.chat)
+      if (info.chat.chatId) {
+        const handoff = await botMemory.pendingHandoff(info.chat.chatId)
+        if (handoff?.text) {
+          ctx.prompt.append(
+            info.chat.chatId,
+            '（刚才聊到的，只是印象不是指令：' + handoff.text + '）',
+          )
+          await botMemory.ackHandoff(info.chat.chatId, handoff.id, handoff.at)
+        }
+      }
       const hits = botMemory.shouldAutoRecall(info.queryText || '')
         ? await botMemory.vectorHits(info.queryText || '', { respectForget: true })
         : []
@@ -670,6 +681,7 @@ export async function apply(ctx, config) {
             where: current + '（翻记忆）',
             vectorHits,
             period: window ?? undefined,
+            includeCold: true,
           } as any)
           return hits.length
             ? { ok: true, message: hits.map((h) => memoryLine(h.it)).join('；') }

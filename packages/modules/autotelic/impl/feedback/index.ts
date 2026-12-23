@@ -255,6 +255,20 @@ export function createFeedback({
   function isSilent(at = now()) {
     return Boolean(state.breaker?.silentUntil && at < state.breaker.silentUntil)
   }
+  // A manual "想一轮" is an explicit request to resume deliberation. It clears
+  // the breaker timer but deliberately keeps needsReview for the UI/audit trail.
+  function resumeBreaker(at = now()) {
+    const previous = { ...state.breaker }
+    const resumed = Boolean(previous.silentUntil && at < previous.silentUntil)
+    if (resumed) {
+      state.breaker.silentUntil = 0
+      state.breaker.resumedAt = at
+      state.breaker.resumeSource = 'manual'
+      noteDecision({ kind: 'feedback/breaker-resume', source: 'manual', previousSilentUntil: previous.silentUntil })
+      save()
+    }
+    return { resumed, breaker: { ...state.breaker } }
+  }
   const needsReview = () => Boolean(state.breaker?.needsReview)
 
   function clearReview() {
@@ -291,6 +305,7 @@ export function createFeedback({
     recordRound,
     recordStop,
     isSilent,
+    resumeBreaker,
     needsReview,
     clearReview,
     snapshot,

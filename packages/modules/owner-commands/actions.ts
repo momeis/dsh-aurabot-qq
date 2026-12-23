@@ -35,7 +35,12 @@ export interface CommandEnv {
     modelFor(chat: unknown): any
   }
   mood?: { label(): string; nudge?(delta: number, reason: string): void } | null
-  memory?: { add(item: Record<string, unknown>): { ok: boolean; message?: string } } | null
+  memory?:
+    | {
+        add(item: Record<string, unknown>): { ok: boolean; message?: string }
+        prepareHandoff?: (chatId: string) => Promise<unknown> | unknown
+      }
+    | null
   bot(): Session['bot']
   commands(): CommandInfo[]
   ownerStillCurrent(): boolean
@@ -208,6 +213,9 @@ export async function runBuiltin(
       return '这次记忆保存未确认，请先在记忆面板查看；详细原因请主人查看本机日志。'
     }
     case 'reset':
+      try {
+        await env.memory?.prepareHandoff?.(chat.chatId)
+      } catch {}
       env.chat.resetChat(chat.chatId)
       return '好，我们重新开始'
     default:

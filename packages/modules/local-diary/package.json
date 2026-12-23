@@ -1,0 +1,15 @@
+{
+  "name": "@aurabot-plugin/local-diary",
+  "version": "1.2.3",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "main": "./index.js",
+  "aurabot": {
+    "api": 3,
+    "displayName": "私人日记",
+    "platforms": [
+      "*"
+    ]
+  }
+}

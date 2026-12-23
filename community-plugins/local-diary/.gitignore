@@ -1,0 +1,6 @@
+/dist/
+/lib/
+/migration-source/
+
+# Locally produced release previews are built by the release workflow.
+/release-preview/

@@ -1,0 +1,34 @@
+{
+  "name": "@momeis/local-diary",
+  "version": "1.2.3",
+  "description": "私人日记：每天夜里写一篇只属于自己的日记，可回看、可手动补写。",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "author": "momeis",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/momeis/dsh-aurabot-qq.git",
+    "directory": "community-plugins/local-diary"
+  },
+  "main": "./lib/index.js",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc -p tsconfig.json && tsc -p client/tsconfig.json",
+    "test": "node --test \"test/*.test.mjs\"",
+    "dry-run": "node package-release.mjs"
+  },
+  "aurabot": {
+    "api": 3,
+    "category": "tool",
+    "minPluginVersion": "2.0.0-beta.56",
+    "displayName": "私人日记",
+    "panel": "./dist/panel.js",
+    "platforms": [
+      "*"
+    ]
+  }
+}

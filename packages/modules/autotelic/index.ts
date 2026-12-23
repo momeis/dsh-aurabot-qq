@@ -290,6 +290,10 @@ export function apply(ctx, config) {
     const c = ctxOf()
     const s = settings()
 
+    // An explicit manual round is the recovery action requested by the user;
+    // scheduled heartbeats must continue respecting the breaker silence.
+    const breakerResume = !meta.scheduled && reason === '手动回味' ? c.feedback.resumeBreaker() : null
+
     await syncConstraints()
     const chg = await c.watcher.detectChange().catch(() => ({ changed: false }))
     if (chg.changed && chg.event) {
@@ -312,8 +316,8 @@ export function apply(ctx, config) {
       .filter((r) => c.feedback.weightOf(r.tag) > 0)
     const scopeOf = (room: string) => observationScope(ctx.root.config, room)
     const cfg = ctx.root.config
-    const windows = observationWindows(kept, room => observationScope(cfg, room))
-    if (!windows.length) return { outcome: 'skipped-no-observation' }
+    const windows = observationWindows(kept, (room) => observationScope(cfg, room))
+    if (!windows.length) return { outcome: 'skipped-no-observation', breakerResume }
     const cursor = own('last-planned-observations.json')
     const prior = readJsonSafe(cursor, {})
     const seen = new Set<string>(Array.isArray(prior?.seen) ? prior.seen : [])

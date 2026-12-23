@@ -116,7 +116,7 @@ export function createLocalVectorIndex({ dataDir, indexDir = dataDir, log }) {
     if (!ready() && !(await ensureModel())) return 0
 
     const live = (Array.isArray(items) ? items : []).filter(
-      (m) => m && m.id && !m.invalidAt && String(m.text || '').trim(),
+      (m) => m && m.id && String(m.text || '').trim(),
     )
 
     const pruned = store.keep(live.map((m) => String(m.id)))

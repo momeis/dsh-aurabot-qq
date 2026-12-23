@@ -518,6 +518,26 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   c.memory.recallMode = c.memory.recallMode === 'trigger' ? 'trigger' : 'always'
 
   c.memory.retentionBase = Math.round(num(c.memory.retentionBase, 20, 1, 365))
+  c.memory.handoffOnReset = bool(c.memory.handoffOnReset, true)
+  c.memory.handoffHours = Math.round(num(c.memory.handoffHours ?? undefined, 12, 1, 168))
+  c.memory.profileEvidenceItems = Math.round(
+    num(c.memory.profileEvidenceItems ?? undefined, 2, 0, 10),
+  )
+  c.memory.profileEvidenceChars = Math.round(
+    num(c.memory.profileEvidenceChars ?? undefined, 80, 0, 400),
+  )
+  c.memory.hotPinnedMax = Math.round(num(c.memory.hotPinnedMax, 6, 0, 20))
+  c.memory.hotPinnedChars = Math.round(num(c.memory.hotPinnedChars, 400, 0, 1200))
+  c.memory.ambientRecall = bool(c.memory.ambientRecall, false)
+  c.memory.ambientCooldownMinutes = Math.round(
+    num(c.memory.ambientCooldownMinutes, 360, 30, 1440),
+  )
+  c.memory.ambientMaxPerDay = Math.round(num(c.memory.ambientMaxPerDay, 2, 0, 10))
+  c.memory.ambientMinAgeDays = Math.round(num(c.memory.ambientMinAgeDays, 3, 0, 365))
+  c.memory.ambientMinScore = num(c.memory.ambientMinScore, 0.35, 0, 1)
+  c.memory.coldArchive = bool(c.memory.coldArchive, false)
+  c.memory.coldAfterDays = Math.round(num(c.memory.coldAfterDays, 60, 7, 365))
+  c.memory.coldRetention = num(c.memory.coldRetention, 0.15, 0, 0.5)
   c.memory.recallTriggers = [
     ...new Set(
       (Array.isArray(c.memory.recallTriggers)

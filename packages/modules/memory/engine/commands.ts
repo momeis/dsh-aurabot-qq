@@ -120,6 +120,7 @@ export function createCommands(deps: Record<string, any>) {
     }
     s.dirtyProfiles = { ...(s.dirtyProfiles || {}), [qq]: true }
     invalidateProfile(s, qq)
+    if (count > 0) delete s.handoffs?.[chat.chatId]
     s.rev = (s.rev || 0) + 1
     save(s)
     const marked = (await hub?.forgetChatLog?.(qq, cmd.text, chat.chatId)) || 0

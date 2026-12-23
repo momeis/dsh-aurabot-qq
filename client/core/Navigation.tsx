@@ -87,6 +87,12 @@ const TABS: TabDef[] = [
     flag: 'modules.autotelic.enabled',
     flagDefault: true,
   },
+  {
+    id: 'local-diary',
+    label: '私人日记',
+    flag: 'modules.local-diary.enabled',
+    flagDefault: true,
+  },
   { id: 'mood', label: '心情', flag: 'mood.enabled' },
   { id: 'memory', label: '记忆', flag: 'memory.enabled' },
   { id: 'song', label: '翻唱', flag: 'song.enabled' },
@@ -114,6 +120,7 @@ const TAB_MODS = {
   memory: ['memory', 'persona'],
   song: ['song'],
   autotelic: ['autotelic'],
+  'local-diary': ['local-diary'],
 }
 
 const BUILTIN_PAGES = {
@@ -134,6 +141,7 @@ const BUILTIN_PAGES = {
   memory: 'memory',
   song: 'song',
   autotelic: 'autotelic',
+  'local-diary': 'local-diary',
 }
 export const pluginTab = (id) => BUILTIN_PAGES[id] || 'ext:' + id
 export function pluginSettingsTab(id, kind, state) {
@@ -210,6 +218,7 @@ const NAV_GROUPS = [
       'module-wish',
       'ext:gif-to-grid',
       'autotelic',
+      'local-diary',
     ],
   },
   {
@@ -278,6 +287,7 @@ const NAV_ALIAS = {
   'meme-wiki': '梗 知识库 黑话 流行语 萌娘百科 cnmeme 拼音 查梗',
   'module-wish': '心愿单 脚本 插件 开发 主人私聊 审核 同意 data/modules',
   autotelic: '自驱 自主 后台 账本 审计 做梦 立项',
+  'local-diary': '私人日记 日记 写日记 自主生活 日记本 愿望',
   mood: '心情',
   memory: '记忆 星图 联想 翻一翻 向量 重排 人物 画像 小档案 群印象 梗概 时间轴 相处经验 说话方式',
   song: '唱歌 翻唱 rvc 点歌',

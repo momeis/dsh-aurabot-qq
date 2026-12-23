@@ -50,6 +50,7 @@ import { Btn, FieldDefaults, FieldSaved, Switch, cx, useStyle } from '../core/ui
 import { chatPages } from '../../packages/modules/chat/web/client.ts'
 import { Access, GlobalAccess } from '../tabs/chat/access.ts'
 import { autotelicPages } from '../../packages/modules/autotelic/web/client.ts'
+import { localDiaryPages } from '../../packages/modules/local-diary/web/client.ts'
 import { workspacePages } from '../tabs/workspace/client.ts'
 import {
   adapterAccountName,
@@ -144,6 +145,7 @@ const nativePages = {
   ...memeWikiPages,
   ...moduleWishPages,
   ...autotelicPages,
+  ...localDiaryPages,
   ...moodPages,
   ...memoryPages,
   ...songPages,
@@ -1815,8 +1817,9 @@ function AurabotPage() {
     if (id === 'manage') {
       return !settingsEqual(normDraft.commands || {}, normBase.commands || {})
     }
-    if (id === 'meme-wiki' || id === 'module-wish' || id.startsWith('ext:')) {
-      const k = id === 'meme-wiki' || id === 'module-wish' ? id : id.slice(4).split('@')[0]
+    if (id === 'meme-wiki' || id === 'module-wish' || id === 'local-diary' || id.startsWith('ext:')) {
+      const k =
+        id === 'meme-wiki' || id === 'module-wish' || id === 'local-diary' ? id : id.slice(4).split('@')[0]
       if (
         k === 'asr' &&
         (!settingsEqual(normDraft.voice?.asr, normBase.voice?.asr) ||
@@ -2104,6 +2107,7 @@ function AurabotPage() {
               'meme-wiki',
               'module-wish',
               'autotelic',
+              'local-diary',
             ].includes(curTab.id) && 'ab-form-layout',
           )}
           aria-label={pageTitle}

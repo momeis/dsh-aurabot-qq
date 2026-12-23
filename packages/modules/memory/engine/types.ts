@@ -13,6 +13,7 @@ export interface MemoryVisibleOptions {
   vectorHits?: Array<Record<string, any>>
   period?: Record<string, any> | null
   includeInvalid?: boolean
+  excludeCold?: boolean
   allowAboutOnly?: boolean
   preferPersonal?: boolean
   minScore?: number
@@ -65,11 +66,11 @@ export interface RecallOptions {
   excludeAbout?: string
   vectorHits?: Array<Record<string, any>>
   period?: Record<string, any> | null
+  excludeCold?: boolean
+  includeCold?: boolean
 }
 
-export interface RecallAsyncOptions {
-  limit?: number
-}
+export interface RecallAsyncOptions extends RecallOptions {}
 export interface VectorHitsOptions {
   respectForget?: boolean
 }

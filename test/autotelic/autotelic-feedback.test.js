@@ -150,6 +150,22 @@ test('熔断：连续 2 个行动被叫停 → 静默 + 待检视 + decisions.js
   cleanupDir(dir)
 })
 
+test('手动想一轮可解除熔断静默，保留待检视并记录恢复来源', () => {
+  let clock = 1_700_000_000_000
+  const { fb } = mk({ now: () => clock })
+  fb.recordStop({})
+  fb.recordStop({})
+  assert.equal(fb.isSilent(), true)
+  assert.equal(fb.needsReview(), true)
+
+  clock += 1_000
+  const resumed = fb.resumeBreaker()
+  assert.equal(resumed.resumed, true)
+  assert.equal(fb.isSilent(), false)
+  assert.equal(fb.needsReview(), true, '恢复不应悄悄清除待检视标记')
+  assert.equal(fb.snapshot().breaker.resumeSource, 'manual')
+})
+
 test('feedback.json 持久化：抑制/冷度跨实例可读（dataDir 根，独家读写）', () => {
   const dir = mkdtempSync(join(tmpdir(), 'autotelic-fb-'))
   const file = join(dir, 'feedback.json')

@@ -604,7 +604,22 @@ export function createPurpose({
     }
 
     const care = upcoming && picked.purpose.sourceId === upcoming.id
-    if (care && !claimCare(upcoming.id)) return { outcome: 'skipped-no-candidate' }
+    if (care && !claimCare(upcoming.id)) {
+      // The reminder may already have been claimed by another path (for example
+      // the appointment tick). Keep the purpose room moving instead of leaving
+      // a due state with no outcome or next schedule.
+      const nextFireAt = planNextFire({
+        now,
+        config,
+        lastRunAt: state.lastRunAt,
+        countToday: state.countToday,
+        replyHours: state.replyHours,
+        replyWeekday: state.replyWeekday,
+      })
+      markPurposeSkip(state, { now, reason: 'care-claimed', nextFireAt })
+      saveState(state, friend)
+      return { outcome: 'skipped-care-claimed', nextFireAt }
+    }
     const careInstruction = care
       ? '\n这是明天的安排，可以自然关心一句或保持沉默。正式提醒尚未到点，仍会按预约单独发送。'
       : ''
@@ -735,7 +750,15 @@ export function createPurpose({
           }
           const r = await hub.deliver(chatIdOf(cfg, friend), text, deliverOpts)
 
-          outcome = r && typeof r === 'object' && String(r.sent || '').trim() ? 'sent' : 'silent'
+          // `deliver()` may accept the message into the outbox when the gateway is
+          // temporarily unavailable. That is a successful delivery hand-off, not
+          // model silence; keep the purpose state from retrying the same turn.
+          outcome =
+            r &&
+            typeof r === 'object' &&
+            (String(r.sent || '').trim() || r.queued === true)
+              ? 'sent'
+              : 'silent'
         } catch (error) {
           outcome = 'delivery-failed'
           log.warn?.('目的：投递失败：', error?.message)

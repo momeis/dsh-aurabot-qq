@@ -2,6 +2,16 @@ import { randomUUID } from 'node:crypto'
 
 process.env.AURABOT_REGISTRY_URL ||= 'http://127.0.0.1:9/index.json'
 
+// 假模型也要遵守 AuraBot 的 <message> 包裹协议：brain 返回的裸文本按真实模型一样放进消息块，
+// 否则会被当成无法投递的裸回复而触发重写。
+const frameReply = (reply) =>
+  typeof reply === 'string' &&
+  reply.trim() &&
+  !/<message\b/i.test(reply) &&
+  !/^(?:\/|\[沉默\]|［沉默］|\(沉默\)|（沉默）)$/.test(reply.trim())
+    ? `<message>${reply.trim()}</message>`
+    : reply
+
 export function createFakeDsh({ brain }) {
   const disposers = []
   const listeners = new Map()
@@ -183,7 +193,7 @@ export function createFakeDsh({ brain }) {
             }
             emit('session/event', session, {
               type: 'assistant/message',
-              data: { turn: myTurn, message: { content: [{ type: 'text', text: reply }] } },
+              data: { turn: myTurn, message: { content: [{ type: 'text', text: frameReply(reply) }] } },
             })
             const next = agent.inbox?.nextStep.shift()
             if (!next) break

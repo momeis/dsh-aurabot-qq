@@ -2,7 +2,7 @@ import { legacyOneBot } from '../config/state/onebot.ts'
 
 const officialPublishers = new Set(['shangxueink', 'aureth-labs'])
 const builtins = new Set(
-  'logger database-sqlite database http browser bilibili ffmpeg outbound-filter llm persona chat stickers gallery voice asr mood memory chat-tools owner-commands imagegen purpose meme-wiki module-wish autotelic song video gif-to-grid image-recovery sandbox adapter-sandbox adapter-bilibili adapter-iirose adapter-yunhu adapter-satori adapter-onebot adapter-onebot-notrainmeow adapter-qq-official market outbound-policy'.split(
+  'logger database-sqlite database http browser bilibili ffmpeg outbound-filter llm persona chat stickers gallery voice asr mood memory chat-tools owner-commands imagegen purpose meme-wiki module-wish autotelic song video gif-to-grid image-recovery see-now sandbox adapter-sandbox adapter-bilibili adapter-iirose adapter-yunhu adapter-satori adapter-onebot adapter-onebot-notrainmeow adapter-qq-official market outbound-policy'.split(
     ' ',
   ),
 )

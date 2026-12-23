@@ -170,6 +170,11 @@ export interface ChatFacade {
     options?: Record<string, unknown>,
   ): { retryAt: number; message?: string } | null
   runTurnInChat(room: string, prompt: string, options?: Record<string, unknown>): Promise<any>
+  receiveOwnerMessage(
+    room: string,
+    message: { text?: string; image?: Buffer; via?: string; assertAuthorized?: () => void },
+  ): Promise<{ ok: boolean }>
+  turnSendersAllOwner(sessionId: string): boolean
   noteSaid(room: string, text: string): void
   sessions(): Record<string, { sessionId?: string; [key: string]: unknown }>
   chatOfSession(sessionId: string): string

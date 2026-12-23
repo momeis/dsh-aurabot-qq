@@ -118,6 +118,7 @@ export function normalizeRelation(
     objQq,
     chatId,
     speaker: author,
+    quote: String(x?.quote || '').trim().slice(0, 120),
     at: Date.now(),
   }
 }
@@ -194,6 +195,34 @@ export function parseAbstract(out) {
       .trim()
   } catch (error) {
     return ''
+  }
+}
+
+export function parseAbstractAnchors(out, allowedIds = []) {
+  const hit = String(out || '').match(/\{[\s\S]*\}/)
+  if (!hit) return []
+  try {
+    const j = JSON.parse(hit[0])
+    const raw = Array.isArray(j?.anchors) ? j.anchors : []
+    const allowed = new Set(
+      (Array.isArray(allowedIds) ? allowedIds : allowedIds ? [allowedIds] : []).map((id) =>
+        String(id).replace(/^#/, ''),
+      ),
+    )
+    const picked: string[] = []
+    for (const value of raw) {
+      const id = String(
+        typeof value === 'string' || typeof value === 'number' ? value : value?.id ?? '',
+      )
+        .replace(/^#/, '')
+        .trim()
+      if (!id || !allowed.has(id) || picked.includes(id)) continue
+      picked.push(id)
+      if (picked.length >= 3) break
+    }
+    return picked
+  } catch (error) {
+    return []
   }
 }
 

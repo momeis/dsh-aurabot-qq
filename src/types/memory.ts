@@ -14,6 +14,14 @@ export interface MemoryFollowUp {
   question?: string
 }
 
+export interface MemoryEvidence {
+  text: string
+  quote?: string
+  saidAt?: number
+  speaker?: string
+  chatId?: string
+}
+
 export interface MemoryItem {
   selfId?: string
   personaId?: string
@@ -44,6 +52,8 @@ export interface MemoryItem {
   meta?: MemoryMeta
   speaker?: string
   status?: string
+  quote?: string
+  evidence?: MemoryEvidence[]
 
   tier?: string | number
   scope?: string
@@ -65,11 +75,28 @@ export interface MemoryGist {
 
 export type MemoryAssocMap = Record<string, any>
 
+export interface MemoryHandoff {
+  id: string
+  text: string
+  at: number
+  through?: number
+  ackedAt?: number
+}
+
+export interface MemoryAmbientRecord {
+  id: string
+  at: number
+  day: string
+  count: number
+}
+
 export interface MemoryState {
   items: MemoryItem[]
   gists?: MemoryGist[]
   assoc?: MemoryAssocMap
   rev?: number
+  handoffs?: Record<string, MemoryHandoff>
+  ambient?: Record<string, MemoryAmbientRecord>
   [field: string]: any
 }
 
@@ -86,6 +113,7 @@ export interface MemoryInput {
   saidAt?: number
   speaker?: string
   status?: string
+  quote?: string
   scope?: string
   tier?: string | number
   validFrom?: string | number

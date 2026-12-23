@@ -72,15 +72,15 @@ before(async () => {
   fake = createFakeDsh({
     brain: async ({ text, callTool, toolNames }) => {
       const t = String(text)
+      if (t.includes('H10-SOCIAL-FULL')) {
+        const r = await callTool('shell', { command: 'echo hi' })
+        return `工具面只有：${toolNames.join(',')}；shell 调用结果：${JSON.stringify(r)}`
+      }
       if (t.includes('H10-LOOP')) {
         if (loopCalls >= MAX_TOOL_CALLS) return '预算耗尽，止损'
         loopCalls++
         await callTool('aura-tool-chat_history', { count: 1 })
         return '工具说要再试一次。H10-LOOP 请继续。'
-      }
-      if (t.includes('H10-SOCIAL-FULL')) {
-        const r = await callTool('shell', { command: 'echo hi' })
-        return `工具面只有：${toolNames.join(',')}；shell 调用结果：${JSON.stringify(r)}`
       }
       return '<message>嗯</message>'
     },

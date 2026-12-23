@@ -26,6 +26,8 @@ const HUB_METHODS = [
   'runSystemTurn',
   'remountAll',
   'runTurnInChat',
+  'receiveOwnerMessage',
+  'turnSendersAllOwner',
   'noteSaid',
   'logChat',
   'forgetChatLog',

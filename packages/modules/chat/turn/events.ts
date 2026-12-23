@@ -2,6 +2,7 @@ import { bindProfile } from '../../../../src/core/service/profile-scope.ts'
 import { acceptInput } from './principals.ts'
 import { taskStep } from '../subagent/round.ts'
 import { inputRejected } from '../session/rejection.ts'
+import { transientProviderError } from './provider-retry.ts'
 import { acceptSupplement } from './options.ts'
 import { stripImageNotes } from '../media/image-notes.ts'
 import { recordSessionUsage } from '../../../../src/core/llm/usage/usage.ts'
@@ -23,6 +24,7 @@ import {
 } from '../../../../src/chat/reply/context/reply-marker.ts'
 import { randomUUID } from 'node:crypto'
 import { redact } from '../../../../src/core/support/log/redact.ts'
+import { isSilence } from '../../../../src/chat/reply/format/sanitize.ts'
 
 // 宿主把上下文和审批结果也作为 user/message 发送，它们不代表新的发言人。
 const hostNotices = new Set([
@@ -172,6 +174,7 @@ export function createTurnEvents({
           st.text = st.mergedText = st.interimText = st.rawReplyText = st.toolText = ''
           st.thinking = st.toolPreface = null
           st.missingReplyMarker = false
+          st.unframedText = ''
           log.debug?.(chatId + '：模型已接收补充，丢弃上一版草稿')
         }
         refreshQueuedTools?.(key)
@@ -231,6 +234,14 @@ export function createTurnEvents({
           : body
         : stripImageNotes(assistantReplyText(d.message, requireMarker))
       if (!internal && !hasToolCall && body) st.rawReplyText = body
+      // The model said something outside every <message> frame. Keep it only as a hint that the
+      // turn had a visible reply which could not be delivered, so turn/end can ask for a rewrite.
+      if (!internal)
+        st.unframedText = hasToolCall
+          ? ''
+          : !raw && body.trim() !== '/' && !isSilence(body)
+            ? body.trim()
+            : ''
       if (requireMarker && body && !hasToolCall)
         st.missingReplyMarker = body.trim() !== '/' && !extractMarkedReply(body).found
       st.toolText = !internal && hasToolCall ? raw : ''
@@ -340,6 +351,7 @@ export function createTurnEvents({
         st.text = st.rawReplyText = ''
         st.thinking = null
         st.missingReplyMarker = false
+        st.unframedText = ''
       }
       clearRunning(chatId, key)
       stopTyping(key)
@@ -383,14 +395,16 @@ export function createTurnEvents({
         !st.suppressDelivery &&
         getConfig().chat?.retryEmptyReply !== false
       const marked = markerApplies(getConfig(), chatId)
+      const unframed = Boolean(st.unframedText)
       if (
         !turnToken?.superseded &&
         !text &&
         completed &&
-        (emptyReply || (st.missingReplyMarker && marked))
+        (emptyReply || (st.missingReplyMarker && marked) || unframed)
       ) {
         st.thinking = null
         st.missingReplyMarker = false
+        st.unframedText = ''
         if (!st.markerRetried) {
           st.markerRetried = true
           st.accepted = new Set()
@@ -398,7 +412,11 @@ export function createTurnEvents({
           const rec = mounted.get(key)
           const agent = rec && rec.agent
           if (agent && typeof agent.followup === 'function') {
-            log.info(`${chatId}：没有可发送的正文，要求重写一次`)
+            log.info(
+              unframed
+                ? `${chatId}：模型回复没有用 <message> 包裹，要求重写一次`
+                : `${chatId}：没有可发送的正文，要求重写一次`,
+            )
             try {
               markRunning(chatId)
               const msg = {
@@ -407,12 +425,17 @@ export function createTurnEvents({
                 content: [
                   {
                     type: 'text',
-                    text:
-                      '（系统提醒，不是对方说的话）上一条没有可发送的正文。不要重复执行操作或调用工具，不要展示思考。若无需回复只输出 /，否则只输出' +
-                      (marked
-                        ? '⟦REPLY⟧<message>正文</message>⟦/REPLY⟧'
-                        : '<message>正文</message>') +
-                      '。',
+                    text: unframed
+                      ? '（系统提醒，不是对方说的话）上一条回复的正文没有用 <message> 包裹，无法发送。不要重复执行操作或调用工具，不要展示思考；把你要说的话放进' +
+                        (marked
+                          ? '⟦REPLY⟧<message>正文</message>⟦/REPLY⟧'
+                          : '<message>正文</message>') +
+                        '重新输出。若无需回复只输出 /。'
+                      : '（系统提醒，不是对方说的话）上一条没有可发送的正文。不要重复执行操作或调用工具，不要展示思考。若无需回复只输出 /，否则只输出' +
+                        (marked
+                          ? '⟦REPLY⟧<message>正文</message>⟦/REPLY⟧'
+                          : '<message>正文</message>') +
+                        '。',
                   },
                 ],
                 source: {
@@ -481,6 +504,7 @@ export function createTurnEvents({
       st.text = ''
       st.markerRetried = false
       st.missingReplyMarker = false
+      st.unframedText = ''
 
       st.accepted = undefined
       st.senders = st.pendingSenders || new Set()
@@ -507,6 +531,62 @@ export function createTurnEvents({
         return
       }
       if (completed && batch) store.accepted?.(chatId, key)
+      if (
+        !completed &&
+        !st.errorRetried &&
+        !turnToken?.interrupted &&
+        !turnToken?.blocked &&
+        !turnToken?.superseded &&
+        !turnToken?.sent &&
+        !usedTools &&
+        !sys &&
+        !suppressDelivery &&
+        !preface &&
+        transientProviderError(d.reason)
+      ) {
+        const rec = mounted.get(key)
+        const agent = rec && rec.agent
+        if (agent && typeof agent.followup === 'function') {
+          st.errorRetried = true
+          st.accepted = new Set()
+          st.directOwner = false
+          st.thinking = null
+          st.toolText = ''
+          st.missingReplyMarker = false
+          st.unframedText = ''
+          log.info(`${chatId}：模型服务暂时不可用，自动重试一次`)
+          try {
+            markRunning(chatId)
+            const msg = {
+              id: randomUUID(),
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: '（系统提醒，不是对方说的话）上一轮模型请求因服务暂时不可用没有完成。请直接继续回复上一条消息；已经完成的操作不要重复执行。',
+                },
+              ],
+              source: {
+                kind: SOURCE_KIND,
+                speaker: {
+                  role: 'system',
+                  chat: isSharedRoom(chatId) ? 'group' : 'private',
+                },
+              },
+            }
+            agent.followup(msg).catch((error) => {
+              st.errorRetried = false
+              log.warn('重试请求失败：', error.message)
+              release(chatId)
+            })
+          } catch (error) {
+            st.errorRetried = false
+            log.warn('重试请求发不出去：', error.message)
+            release(chatId)
+          }
+          return
+        }
+      }
       if (!completed && !turnToken?.interrupted) void notifyFailure?.(chatId, d.reason)
       if (!completed && batch && recoverInput && inputRejected(d.reason)) {
         try {
@@ -518,6 +598,7 @@ export function createTurnEvents({
         return
       }
       if (!completed) {
+        st.errorRetried = false
         const detail = String(d.reason?.error?.message || d.reason?.failure?.message || '')
           .replace(/\s+/g, ' ')
           .slice(0, 180)
@@ -536,6 +617,7 @@ export function createTurnEvents({
         release(chatId, turnToken)
         return
       }
+      st.errorRetried = false
       if (chatId.startsWith('system:')) return
       if (!text && preface) {
         return preface.delivery

@@ -1,0 +1,9 @@
+{
+  "extends": "../../../tsconfig.client.json",
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitAny": true,
+    "types": []
+  },
+  "include": ["./client.ts", "./Panel.tsx", "./panel.d.ts"]
+}

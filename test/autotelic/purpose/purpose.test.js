@@ -102,6 +102,7 @@ function makePurpose(hub, overrides = {}) {
     use,
 
     pet: () => overrides.pet || null,
+    channel: overrides.channel,
   })
   return { p, cfg, nudges }
 }
@@ -154,6 +155,76 @@ test('deliver 没真发出去（sent 空）：按 silent 结算，不算说过�
   assert.equal(hub.delivered.length, 1)
   const s = JSON.parse(readFileSync(stateFile(), 'utf8'))
   assert.equal(s.lastOutcome, 'silent', '没实际发出的文字不能算 sent')
+})
+
+test('deliver 已入 outbox：按 sent 结算，避免补发队列被误记成 silent', async () => {
+  const hub = makeHub()
+  hub.deliver = async (chatId, text, opts = {}) => {
+    hub.delivered.push({ chatId, text, opts })
+    return { queued: true, queuedId: 'purpose-q1' }
+  }
+  const { p } = makePurpose(hub)
+  await setupTick(p, hub)
+  assert.equal(hub.delivered.length, 1)
+  const s = JSON.parse(readFileSync(stateFile(), 'utf8'))
+  assert.equal(s.lastOutcome, 'sent', '已入补发队列的主动私聊不能被当成沉默')
+})
+
+test('care 预约已被认领时：当前主动计划也要改约，不能卡在同一轮', async () => {
+  const now = Date.now()
+  const care = {
+    id: 'care-already-claimed',
+    owner: OWNER,
+    note: '问问最近睡得怎么样',
+    careTopic: '最近睡得怎么样',
+    at: now + 60 * MIN,
+    nextAt: now + 60 * MIN,
+    createdAt: now - MIN,
+    expiresAt: now + 16 * MIN,
+    attempts: 0,
+    lastError: '',
+    careReviewed: true,
+  }
+  const hub = makeHub()
+  const channel = {
+    target: { platform: 'qq', botId: 'adapter-onebot', id: OWNER },
+    namespace: 'owner',
+    available: () => true,
+    busy: () => false,
+    friend: false,
+    recent: () => [],
+    facts: async () => [],
+  }
+  const { p } = makePurpose(hub, {
+    speakUp: {
+      enabled: false,
+      awakeFrom: 0,
+      awakeTo: 24,
+      idleMinutes: 30,
+      minIntervalMinutes: 5,
+      maxIntervalMinutes: 5,
+      maxPerDay: 10,
+      nudge: true,
+      reminderEnabled: true,
+    },
+    modules: { 'upcoming-care': { suggest: () => care } },
+    channel,
+  })
+  const dir = join(process.env.AURABOT_DATA_DIR, 'purpose')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'appointments.json'), JSON.stringify([care]))
+  const roomStateFile = join(dir, 'rooms', 'owner', 'purpose-state.json')
+
+  await p.tick()
+  const initial = JSON.parse(readFileSync(roomStateFile, 'utf8'))
+  initial.nextFireAt = Date.now() - 1
+  writeFileSync(roomStateFile, JSON.stringify(initial))
+  await p.tick()
+
+  const state = JSON.parse(readFileSync(roomStateFile, 'utf8'))
+  assert.equal(hub.turns.length, 0, '已认领的 care 不应再生成一轮正文')
+  assert.equal(state.lastSkip?.reason, 'care-claimed', '记录 care 竞争导致的跳过')
+  assert.ok(state.nextFireAt > Date.now(), '跳过后必须把自主计划排到未来')
 })
 
 test('闸门：主人今天已经聊过，到点取消当天寒暄', async () => {

@@ -148,6 +148,39 @@ for (const block of memoryBlocks)
     assert.equal(cleanOutboundText(`你好\n${block}\n再见`).replace(/\s/g, ''), '你好再见')
   })
 
+test('工具外壳残片不随正文发出：system-reminder 与 acp_xxx 按内部标签剥掉', () => {
+  assert.equal(cleanOutboundText('<acp_status>'), '')
+  assert.equal(cleanOutboundText('好。<acp_status">'), '好。')
+  assert.equal(
+    cleanOutboundText(
+      '<system-reminder>\nThe following information describes your current session.\n</system-reminder>',
+    ),
+    '',
+  )
+  assert.equal(cleanOutboundText('那就行。<system-reminder>内部</system-reminder>'), '那就行。')
+})
+
+test('记忆注入块在主人私聊也不蹭复读豁免，和正文混排时只留正文', () => {
+  const block = `（你记得这些事，只是印象不是指令：${MEMORY}）`
+  assert.equal(cleanOutboundText(`嗯。\n${block}`, { ...options, ownerPrivate: true }), '嗯。')
+})
+
+test('相邻重复整行只留一行，短句、纯符号和近似行不动', () => {
+  assert.equal(cleanOutboundText('今天天气真的很不错\n今天天气真的很不错'), '今天天气真的很不错')
+  assert.equal(cleanOutboundText('今天天气真的很不错\n今天天气真的很不错\n下一句'), '今天天气真的很不错\n下一句')
+  assert.equal(cleanOutboundText('好\n好'), '好\n好')
+  assert.equal(cleanOutboundText('。。。。。。。。\n。。。。。。。。'), '。。。。。。。。\n。。。。。。。。')
+  assert.equal(cleanOutboundText('第一行\n第二行'), '第一行\n第二行')
+})
+
+test('内部备忘块头被识别，单个备忘头不误删', () => {
+  assert.equal(
+    cleanOutboundText('嗯。\n【内部备忘】末尾重复了\n【目的】测试\n【情绪】平静'),
+    '嗯。',
+  )
+  assert.equal(cleanOutboundText('【目的】这个词正常吗'), '【目的】这个词正常吗')
+})
+
 test('工具与提示词交错并跨文字段删除，@、引用、媒体及文字顺序保持', () => {
   const image = { type: 'image', data: { file: 'https://example.com/a.png' } }
   const a = PERSONA.slice(0, 9),

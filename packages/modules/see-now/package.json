@@ -1,0 +1,15 @@
+{
+  "name": "@aurabot-plugin/see-now",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "main": "./index.js",
+  "aurabot": {
+    "api": 3,
+    "displayName": "看屏幕",
+    "platforms": [
+      "*"
+    ]
+  }
+}

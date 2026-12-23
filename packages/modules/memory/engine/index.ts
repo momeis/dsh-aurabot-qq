@@ -49,6 +49,7 @@ import type {
 } from './types.ts'
 
 export * from './query/query.ts'
+export * from './layers.ts'
 import {
   NATIVE_MEMORY_VIEW,
   retention,
@@ -83,6 +84,7 @@ import {
 import { createShortTerm } from './short-term.ts'
 import { createRecall } from './recall.ts'
 import { createCommands } from './commands.ts'
+import { createHandoff } from './handoff.ts'
 import { createPeople } from './people.ts'
 import { createImport } from './import.ts'
 import { normalizeAffinity } from './affinity.ts'
@@ -348,6 +350,8 @@ export function createMemoryStore({
     } else delete s.gistParts
     s.rev = (s.rev || 0) + 1
     clearShortTerms(s, id)
+    for (const key of Object.keys(s.handoffs || {}))
+      if (sameRoomKind(key, 'private', id)) delete s.handoffs[key]
     save(s)
     hintCache.tail = hintCache.cross = null
     if (removedIds) {
@@ -402,6 +406,8 @@ export function createMemoryStore({
       clearShortTerms(s, id)
       delete s.dirtyProfiles?.[id]
       for (const m of s.items) if (String(m.about || '') === id) delete m.followUp
+      for (const key of Object.keys(s.handoffs || {}))
+        if (sameRoomKind(key, 'private', id)) delete s.handoffs[key]
     }
     delete s.gistParts
     s.rev = (s.rev || 0) + 1
@@ -496,6 +502,7 @@ export function createMemoryStore({
     kind,
     meta,
     followUp,
+    quote = '',
     guard = null,
     acquaintedOnly = false,
   }: MemoryInput) {
@@ -517,6 +524,10 @@ export function createMemoryStore({
       .trim()
       .slice(0, 200)
     if (!t) return { ok: false, message: '内容是空的' }
+    const q = String(quote || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120)
     if (scope === 'group' && (!isSharedRoom(String(chatId)) || about))
       return { ok: false, message: '群公共记忆必须属于一个群' }
     const s = load()
@@ -552,6 +563,7 @@ export function createMemoryStore({
       dup.text = replace ? t : dup.text
       if (replace && speaker) dup.speaker = String(speaker)
       if (replace && status) dup.status = status
+      if (!dup.quote && q) dup.quote = q
       dup.at = Date.now()
       if (start !== undefined) dup.validFrom = start
       if (end !== undefined) dup.validUntil = end
@@ -595,6 +607,7 @@ export function createMemoryStore({
     }
     if (speaker && kind !== 'seen') item.speaker = String(speaker)
     if (status) item.status = status
+    if (q) item.quote = q
     if (isFactTier(tier)) item.tier = tier
     if (scope === 'group' && isSharedRoom(String(chatId))) item.scope = 'group'
     setFollowUp(item, followUp, undefined, spokenAt)
@@ -722,8 +735,25 @@ export function createMemoryStore({
       return { ok: false, message: '长期印象不使用事实档位' }
     if (Object.hasOwn(patch, 'tier') && (m.kind === 'seen' || m.kind === 'gist'))
       return { ok: false, message: '这类记忆不使用事实档位' }
+    if (
+      Object.hasOwn(patch, 'pinOrder') &&
+      patch.pinOrder !== null &&
+      patch.pinOrder !== undefined &&
+      patch.pinOrder !== '' &&
+      (typeof patch.pinOrder !== 'number' || !Number.isFinite(patch.pinOrder))
+    )
+      return { ok: false, message: '置顶顺序不对' }
     if (Object.hasOwn(patch, 'tier')) m.tier = patch.tier
 
+    if (Object.hasOwn(patch, 'pinOrder')) {
+      if (patch.pinOrder === null || patch.pinOrder === undefined || patch.pinOrder === '')
+        delete m.pinOrder
+      else m.pinOrder = patch.pinOrder
+    }
+    if (Object.hasOwn(patch, 'pin')) {
+      m.pin = Boolean(patch.pin)
+      if (!m.pin) delete m.pinOrder
+    }
     if (patch.followUp === null) delete m.followUp
     for (const k of ['text', 'about', 'aboutName', 'tags', 'importance'])
       if (patch[k] !== undefined) m[k] = patch[k]
@@ -785,6 +815,7 @@ export function createMemoryStore({
     tier,
     validity = {},
     followUp,
+    quote = '',
   ) {
     const s = load()
     const m = s.items.find((x) => x.id === id)
@@ -792,9 +823,17 @@ export function createMemoryStore({
       .trim()
       .slice(0, 200)
     if (!m || !t) return false
-    m.history = [...(m.history || []), { text: m.text, at: saidTime(m) }].slice(-3)
+    const q = String(quote || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120)
+    m.history = [
+      ...(m.history || []),
+      { text: m.text, at: saidTime(m), ...(m.quote ? { quote: m.quote } : {}) },
+    ].slice(-3)
     m.validFrom ??= validFromOf(m)
     m.text = t
+    if (q) m.quote = q
     m.at = Date.now()
     m.saidAt = Number(saidAt) || m.at
     for (const key of ['validFrom', 'validUntil'])
@@ -841,6 +880,7 @@ export function createMemoryStore({
     delete m.invalidAt
     delete m.validUntil
     delete m.supersededBy
+    delete m.archivedAt
     s.rev = (s.rev || 0) + 1
     save(s)
     return { ok: true }
@@ -1083,6 +1123,7 @@ export function createMemoryStore({
     recall,
     recallLog,
     saveRecalls,
+    save,
     index,
     touch,
     getForgetVersion: () => forgetVersion,
@@ -1095,10 +1136,12 @@ export function createMemoryStore({
     insightsOf,
     styleOf,
     remembers,
+    rememberedItem,
     profileOf,
     personTags,
     personNames,
     visibleRelations,
+    vector,
   })
 
   const { handleCommand, reflect } = createCommands({
@@ -1122,6 +1165,16 @@ export function createMemoryStore({
     hub,
     log,
   })
+  const { prepareHandoff, pendingHandoff, ackHandoff, pruneHandoffs } = createHandoff({
+    load,
+    save,
+    remembers,
+    rememberedRow,
+    generate,
+    getConfig,
+    hub,
+    log,
+  })
   function dayKey(...args) {
     return (consolidation as any).dayKey(...args)
   }
@@ -1138,6 +1191,7 @@ export function createMemoryStore({
     return (consolidation as any).consolidate(...args)
   }
   function tick(...args) {
+    pruneHandoffs()
     return (consolidation as any).tick(...args)
   }
   let consolidation: ReturnType<typeof createConsolidation>
@@ -1271,7 +1325,7 @@ export function createMemoryStore({
         vectorHits.length &&
         vector &&
         typeof vector.validIds === 'function'
-          ? new Set(vector.validIds(idx.docs.map((d) => d.it)))
+          ? new Set(vector.validIds(idx.docs.filter((d) => !d.it.invalidAt).map((d) => d.it)))
           : null
       const current = valid ? vectorHits.filter((h) => valid.has(h.id)) : []
       raw = search(idx, q, {
@@ -1578,6 +1632,9 @@ export function createMemoryStore({
     deletePerson,
     resetPerson,
     setNoMemory,
+    prepareHandoff,
+    pendingHandoff,
+    ackHandoff,
     remembers,
     isAcquainted,
     personaOverview,

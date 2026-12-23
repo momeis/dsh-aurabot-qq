@@ -29,6 +29,7 @@ export {
   COMPRESS,
   compressionClusters,
   parseAbstract,
+  parseAbstractAnchors,
   checkAbstractText,
 } from './parse.ts'
 export { followUpHint, parseMemoryCommand, tokenize, matchesMemoryKeyword }
@@ -51,6 +52,7 @@ export type MemoryVisibleOptions = Partial<
     | 'vectorHits'
     | 'period'
     | 'includeInvalid'
+    | 'excludeCold'
     | 'allowAboutOnly'
     | 'preferPersonal'
     | 'retentionBase'
@@ -427,6 +429,7 @@ export function search(idx, query, o: SearchOptions = {}) {
   const period = o.period === undefined ? pastWindow(query, now) : o.period
   for (const d of idx.docs) {
     if (!memoryVisible(d.it, o)) continue
+    if (o.excludeCold && d.it.archivedAt) continue
     let s = 0
     const why = []
     for (const t of q) {

@@ -4,6 +4,7 @@ import {
   contextInjectionRanges,
   currentPromptSources,
   imageHandleRanges,
+  memoryPromptRanges,
   memoryTranscriptRanges,
   promptFingerprint,
   promptTextRanges,
@@ -209,7 +210,9 @@ export function stripModelArtifacts(text, preserveSpacing = false) {
 
 const SILENCE_MARK_SOURCE = '\\[沉默\\]|［沉默］|\\(沉默\\)|（沉默）'
 
-const STATE_TAG = /<\/?\s*state(?=[\s/>])[^<>]*>/gi
+// 同族还有 <system-reminder>…</system-reminder> 与 <acp_xxx>（harness 的工具/注入外壳），
+// 2026-12-12 出站里出现过 `<acp_status">` 原样发出，一并按同一规则剥掉。
+const STATE_TAG = /<\/?\s*(?:state|system-reminder|acp_[a-z0-9_]+)(?=[\s/>"])[^<>]*>/gi
 
 function stateTagRanges(raw) {
   const code = codeRanges(raw)
@@ -277,7 +280,9 @@ function silenceMarkRanges(text) {
   return ranges
 }
 
-const MEMO_HEADER = /[【\[]\s*(?:目的|需求|情绪|感受|类型|状态|待续|持续)\s*[】\]]/g
+// 2026-12-08 补：「内部备忘」也是模型自己起的头名，之前不在白名单，块首那行会整行漏出去，
+// 正文只剩后面的【目的】…被删——结果是对方看见「【内部备忘】末尾重复了…」这一句。
+const MEMO_HEADER = /[【\[]\s*(?:内部备忘|目的|需求|情绪|感受|类型|状态|待续|持续)\s*[】\]]/g
 
 function memoLeakRanges(raw) {
   const text = String(raw || '')
@@ -286,6 +291,37 @@ function memoLeakRanges(raw) {
     hits.push({ start: m.index, end: m.index + m[0].length })
   if (hits.length < 2) return []
   return [{ start: hits[0].start, end: text.length }]
+}
+
+// 相邻重复行（2026-12-08 实测两轮：同一个整句连着写了两遍，对方直接问「怎么回事」）。
+// 判据保守，宁可漏：
+//   · 整行 trim 后**完全相同**才动手，近似不算；
+//   · 长度 ≥ 8 个字符——「好」「嗯嗯」这类短句重复是语气，不是病；
+//   · 行里必须含文字或数字，纯标点/纯符号不算句子；
+//   · 只删后一行（连同它前面的换行），前一行留原样。
+const DUP_MIN_LEN = 8
+
+/** 收集相邻重复行的删除区间。 */
+export function dupLineRanges(raw) {
+  const text = String(raw || '')
+  const lines = []
+  let pos = 0
+  for (const piece of text.split('\n')) {
+    lines.push({ start: pos, end: pos + piece.length, text: piece })
+    pos += piece.length + 1
+  }
+  const ranges = []
+  for (let i = 1; i < lines.length; i++) {
+    const prev = lines[i - 1].text.trim()
+    const cur = lines[i].text.trim()
+    if (!prev || prev !== cur) continue
+    if (prev.length < DUP_MIN_LEN) continue
+    if (!/[\p{L}\p{N}]/u.test(prev)) continue
+    const from =
+      lines[i].start > 0 && text[lines[i].start - 1] === '\n' ? lines[i].start - 1 : lines[i].start
+    ranges.push({ start: from, end: lines[i].end })
+  }
+  return ranges
 }
 
 const ACP_NAME = /acp(?=[\s/>])/i
@@ -515,7 +551,15 @@ export function cleanOutboundText(
   const stateRanges = stateTagRanges(raw)
 
   const recordRanges = [...chatRecordRanges(raw), ...memoryTranscriptRanges(raw)]
+  // 记忆摘录/人物印象这类注入块（「你记得这些事」「你最近在别的聊天里说过的话」…）不是正文，
+  // 也不能蹭主人私聊的复读豁免：那段豁免是为了让主人问设定时能看到完整回答，
+  // 结果模型把记忆块一起复读出来时，只要正文还有一句人话就整块放行（2026-12-12 实测连发四条）。
+  // 这里和工具调用、伪造记录一起进必删区间。
+  // 注：V2 上游测试明确要求裸行「刚才聊到的：…」也删除，这里沿用 bareLines 默认 true。
+  const memoryRanges = memoryPromptRanges(raw)
   const memoRanges = memoLeakRanges(raw)
+  // 同一句连写两遍：生成层的毛病，出站这层兜掉重复的那一行。
+  const dupRanges = dupLineRanges(raw)
 
   const acpRanges = acpLeakRanges(raw)
 
@@ -533,7 +577,9 @@ export function cleanOutboundText(
     ...silence,
     ...stateRanges,
     ...recordRanges,
+    ...memoryRanges,
     ...memoRanges,
+    ...dupRanges,
     ...acpRanges,
     ...imageRanges,
   ].sort((a, b) => a.start - b.start || b.end - a.end)

@@ -305,7 +305,8 @@ test('向量命中同样受群聊、人物和失效权限限制，传闻保留�
     { kind: 'private', userId: FRIEND, chatId: `private:${FRIEND}#qq/adapter-onebot` },
     '忘掉小猫走丢',
   )
-  assert.equal(mem.stats().vector, 8)
+  // 本地定制：失效条目保留向量（供「旧事回想」用），不再从索引里删掉
+  assert.equal(mem.stats().vector, 9)
   const hits = await mem.vectorHits('宠物')
   assert.ok(
     hits.some((h) => h.id === mine),
@@ -410,7 +411,8 @@ test('每次同步最多 32 条，改写、删除、失效和换模型后不会�
   list[0].text = '换成护士'
   list[1].invalidAt = Date.now()
   list.splice(2, 1)
-  assert.equal(vector.validIds(list).length, 32, '改写的文字立即丢弃旧向量')
+  // 本地定制：invalidAt 的条目向量保留，但不再算当前有效（普通召回仍过滤掉它）
+  assert.equal(vector.validIds(list).length, 33, '改写的文字立即丢弃旧向量，失效条目只留旧向量')
   await vector.sync(list)
   assert.deepEqual(s.calls[2].body.input, ['换成护士'])
   const saved = JSON.parse(readFileSync(join(s.dir, 'memory-vectors.json'), 'utf8'))
@@ -418,10 +420,10 @@ test('每次同步最多 32 条，改写、删除、失效和换模型后不会�
   assert.equal(saved.model, 'fake')
   assert.equal(saved.dims, 3)
   assert.deepEqual(saved.items['0'], [0, 1, 0])
-  assert.equal(saved.items['1'], undefined)
+  assert.ok(Array.isArray(saved.items['1']), '失效条目的旧向量保留给旧事回想')
   assert.equal(saved.items['2'], undefined)
   const reload = s.index()
-  assert.equal(reload.validIds(list).length, 33)
+  assert.equal(reload.validIds(list).length, 34)
   list[0].text = '重启后又改成小猫'
   assert.ok(!reload.validIds(list).includes('0'))
   s.cfg.memory.vector.baseUrl = 'http://localhost:4321/v1'
