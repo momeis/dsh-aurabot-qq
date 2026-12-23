@@ -148,7 +148,6 @@ test('到点复看时读入后文；已结束可以沉默，新消息能拦住�
   assert.equal(channel.available(), true)
   const setup = () =>
     createReminders({
-      intentionSkip: () => '',
       noteSocialDelivery() {},
       getConfig: () => cfg,
       channel,
@@ -189,10 +188,11 @@ test('到点复看时读入后文；已结束可以沉默，新消息能拦住�
   assert.deepEqual(sent, [])
   assert.equal(calls.length, 2)
   during = undefined
+  answer = '<message>出门前别忘了教案。</message>'
   Date.now.mock.mockImplementation(() => now + 120_000)
   await reminders.tickReminders(Date.now())
-  assert.deepEqual(sent, ['提醒你：带上教案'])
-  assert.equal(calls.length, 2)
+  assert.deepEqual(sent, ['出门前别忘了教案。'])
+  assert.match(calls[2].instruction, /精确预约.*带上教案/s)
 })
 
 test('课上发生的事已有结论且明确结束话题，只拦截相关自主跟进', () => {
@@ -216,7 +216,7 @@ test('同一件事已有明确结果就收尾，不把假设、否定或未解�
   }
 })
 
-test('单次自然追问已经达成关心意图，预约提醒独立存在', async (t) => {
+test('自然追问后到点仍由模型决策，预约提醒独立存在', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'purpose-separate-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   t.mock.method(Date, 'now', () => morning)
@@ -224,7 +224,6 @@ test('单次自然追问已经达成关心意图，预约提醒独立存在', as
   const lines = []
   const sent = []
   const plans = createReminders({
-    intentionSkip: () => '',
     noteSocialDelivery() {},
     getConfig: () => cfg,
     purposeDir: (name) => join(directory, name),
@@ -236,9 +235,7 @@ test('单次自然追问已经达成关心意图，预约提醒独立存在', as
       recent: () => lines,
       busy: () => false,
       available: () => true,
-      generate: () => {
-        throw new Error('已问过的意图不应进入生成')
-      },
+      generate: prompt => prompt.includes('精确预约') ? '记得取反馈' : '/',
       send: async (text) => {
         sent.push(text)
         return true
@@ -253,7 +250,8 @@ test('单次自然追问已经达成关心意图，预约提醒独立存在', as
   lines.push({ role: 'assistant', at: morning + 60_000, text: '面试结果怎么样？' })
   Date.now.mock.mockImplementation(() => now)
   await Promise.all([plans.tickReminders(), plans.tickReminders()])
-  assert.deepEqual(sent, ['提醒你：取面试反馈'])
+  await plans.tickReminders()
+  assert.deepEqual(sent, ['记得取反馈'])
   assert.deepEqual(plans.intentionList(), [])
   assert.deepEqual(plans.reminderList(), [])
 })
@@ -300,8 +298,8 @@ test('两个并发来源读到同一会话时只投递仍有效的草稿', async
   ])
   assert.deepEqual(
     await Promise.all([
-      channel.send('<message>早呀</message>', false, 'intention', one),
-      channel.send('<message>早呀</message>', false, 'purpose', two),
+      channel.send('<message>早呀</message>', 'intention', one),
+      channel.send('<message>早呀</message>', 'purpose', two),
     ]),
     [true, false],
   )
@@ -311,13 +309,12 @@ test('两个并发来源读到同一会话时只投递仍有效的草稿', async
   assert.equal(
     await channel.send(
       '<message>早安！</message><message>昨晚饭局怎么样？</message>',
-      false,
       'purpose',
       later,
     ),
     true,
   )
-  assert.deepEqual(sent, ['早呀', '昨晚饭局怎么样？'])
+  assert.deepEqual(sent, ['早呀', '早安！', '昨晚饭局怎么样？'])
 })
 
 test('不同事项共用“结果怎么样”时，不能替另一个念头结案', () => {
@@ -343,7 +340,7 @@ test('删掉草稿中已经完成的早安时保留饭局跟进、气泡及普�
   assert.equal(content('他昨天发了一句“早呀”'), '他昨天发了一句“早呀”')
 })
 
-test('饭局念头和代发消息只去除重复问候，显式预约保留原文', async (t) => {
+test('预约和自主念头保留模型决定的开场问候，插件代发仍去重', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'purpose-mixed-greeting-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   t.mock.method(Date, 'now', () => morning)
@@ -362,8 +359,8 @@ test('饭局念头和代发消息只去除重复问候，显式预约保留原�
     facts: async () => [],
     review: async () => '原样',
     generate: async () => text,
-    send: async (value, literal) => {
-      calls.push([value, literal])
+    send: async (value, cause) => {
+      calls.push([value, cause])
       return true
     },
   }
@@ -376,7 +373,6 @@ test('饭局念头和代发消息只去除重复问候，显式预约保留原�
     memoryOf: () => null,
   }
   const plans = createReminders({
-    intentionSkip: () => '',
     noteSocialDelivery() {},
     ...deps,
     clean: (value) => value,
@@ -388,8 +384,8 @@ test('饭局念头和代发消息只去除重复问候，显式预约保留原�
   await plans.tickReminders()
   await plans.tickReminders()
   assert.deepEqual(calls, [
-    ['提醒你：' + text, true],
-    ['昨晚饭局怎么样？', false],
+    [text, 'reminder'],
+    [text, 'intention'],
   ])
   assert.deepEqual(plans.intentionList(), [])
   const { brokerReview } = createBroker(deps)
@@ -412,7 +408,6 @@ test('到期的联系、交流和过期意图跳过生成', async (t) => {
   const lines = []
   const sent = []
   const plans = createReminders({
-    intentionSkip: () => '',
     noteSocialDelivery() {},
     getConfig: () => cfg,
     purposeDir: (name) => join(directory, name),
@@ -460,7 +455,7 @@ function commitment(t, mode = 'remind') {
     send: async text => { sent.push(text); return true },
   }
   const plans = createReminders({
-    intentionSkip: () => 'rest-day', noteSocialDelivery() {},
+    noteSocialDelivery() {},
     getConfig: () => ({ enabled: true, speakUp: { reminderEnabled: true } }),
     purposeDir: name => join(dir, name), log: { info() {}, warn() {} },
     hub: {}, clean: text => text, channel,
@@ -484,7 +479,7 @@ test('八点已确认或已自然提醒，九点不再发，精确预约不受�
     await plans.tickReminders()
     assert.equal(plans.intentionList().length, 0)
     await run()
-    assert.deepEqual(sent, ['提醒你：打卡'])
+    assert.deepEqual(sent, ['记得打卡'])
     Date.now.mock.restore()
   }
 })
@@ -525,9 +520,12 @@ test('改期使正在生成的旧回复失效，无依据的静默不会直接�
   assert.equal(plans.intentionList()[0].atText, '2026-12-02 10:00')
   channel.generate = () => '/'
   await run(60)
-  assert.equal(plans.intentionList()[0].attempts, 1)
+  assert.equal(plans.intentionList()[0].attempts, 0)
+  assert.equal(plans.intentionList()[0].nextAt, Date.now() + 30 * 60_000)
   await run(65)
   await run(75)
+  assert.equal(plans.intentionList().length, 1)
+  await run(180)
   assert.deepEqual(sent, [])
   assert.equal(plans.intentionList().length, 0)
 })

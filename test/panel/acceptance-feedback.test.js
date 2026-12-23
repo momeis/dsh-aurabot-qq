@@ -444,6 +444,9 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
         running: 'builtin',
         usage: '人格说明',
       },
+      { id: 'logger', name: '日志', kind: 'service', builtin: true, enabled: true, running: 'builtin' },
+      { id: 'group-roles', name: '群聊角色', builtin: true, enabled: true, running: 'builtin' },
+      { id: 'server-satori', name: 'Satori 服务端', kind: 'service', builtin: true, enabled: false },
       {
         id: 'demo-ext',
         name: '示例插件',
@@ -455,7 +458,7 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
         settings: [{ key: 'msg', type: 'text', label: '文案' }],
       },
     ],
-    pages: [{ path: '/sandbox', name: '沙盒', moduleId: 'adapter-sandbox' }],
+    pages: [{ path: '/sandbox', name: '聊天沙盒', moduleId: 'adapter-sandbox', url: 'http://127.0.0.1:5271/' }],
   }
   const configPayload = {
     ok: true,
@@ -583,16 +586,44 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
     (node) => node.props?.['data-tab'] === 'ext:adapter-sandbox',
   )
   assert.equal(sandboxExtBtn, null, '前端不应展示 adapter-sandbox 配置入口')
-  assert.ok(
-    find(marketTree, (node) => node.props?.['data-tab'] === 'page:/sandbox'),
-    '工作台沙盒入口应继续可用',
-  )
+  assert.equal(find(marketTree, node => node.props?.['data-tab'] === 'page:/sandbox'), null)
+  assert.ok(find(marketTree, node => node.props?.['data-tab'] === 'messages'), '实时消息独立显示，沙盒默认收纳')
 
   const viewHeading = find(marketTree, (node) => node.props?.className === 'ab-view-heading')
   assert.equal(viewHeading, null, '市场页不应渲染「模块市场」大标题')
   const content = text(marketTree)
   assert.match(content, /插件市场/)
   assert.match(content, /人格市场/)
+
+  find(marketTree, node => node.props?.['data-tab'] === 'archive').props.onClick()
+  await flush()
+  const archive = drawPage()
+  const sandbox = find(archive, node => node.props?.title === '打开 聊天沙盒')
+  assert.ok(sandbox, '默认收纳的沙盒应能从收纳箱直接打开')
+  sandbox.props.onClick()
+  await flush()
+  const frame = find(drawPage(), node => node.type === 'iframe' && node.props.title === '聊天沙盒')
+  assert.equal(new URL(frame.props.src).hostname, 'sandbox.localhost')
+  assert.equal(frame.props.allow, 'microphone')
+  const card = find(archive, node => node.props?.className === 'ab-archive-card' && text(node).includes('聊天沙盒'))
+  find(card, node => node.props?.title?.startsWith('移出收纳箱')).props.onClick()
+  await flush()
+  assert.ok(find(drawPage(), node => node.props?.['data-tab'] === 'page:/sandbox'), '移出后保留独立入口')
+  find(marketTree, node => node.props?.['data-tab'] === 'messages').props.onClick()
+  await flush()
+  const messages = drawPage()
+  assert.equal(find(messages, node => node.type === 'iframe'), null)
+  assert.match(text(messages), /消息列表/)
+
+  assert.equal(find(marketTree, node => node.props?.['data-tab'] === 'ext:group-roles'), null)
+  assert.ok(find(marketTree, node => node.props?.['data-tab'] === 'logs'))
+  find(marketTree, node => node.props?.['data-tab'] === 'character').props.onClick()
+  await flush()
+  const assignment = find(drawPage(), node => node.props?.role === 'tab' && text(node) === '人格分配')
+  assert.ok(assignment)
+  assignment.props.onClick()
+  await flush()
+  assert.match(text(drawPage()), /选择机器人/)
 
   const demoTab = find(marketTree, (node) => node.props?.['data-tab'] === 'ext:demo-ext')
   assert.ok(demoTab, '应能切换到示例插件页')

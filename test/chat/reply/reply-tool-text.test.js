@@ -31,7 +31,8 @@ test('社交规则：不能操作电脑，但画画这类工具照用', () => {
     normalize({ imageGen: { enabled: true, baseUrl: 'x', model: 'y' } }),
   )
   assert.match(rules, /draw_image/)
-  assert.match(rules, /要真的调用工具/)
+  assert.match(rules, /不能跑命令、不能读写电脑上的文件/)
+  assert.match(rules, /只按本轮工具和任务策略处理请求/)
   assert.doesNotMatch(rules, /没有任何电脑操作能力/)
 })
 

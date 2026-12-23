@@ -1,3 +1,4 @@
+import { emitAdapterMessage } from '../../../../src/core/message/satori/event.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { Schema } from '../../../../src/core/config/shape/schema.ts'
@@ -350,7 +351,7 @@ export async function apply(ctx: PluginContext, cfg) {
           }
           if (message.parentId) elements.unshift(h.quote(message.parentId))
           if (!elements.length) return
-          runtime.emitMessage({
+          emitAdapterMessage(runtime, {
             type: direct ? 'private' : 'group',
             channelId: String(direct ? sender.senderId : chat.chatId),
             userId: String(sender.senderId),

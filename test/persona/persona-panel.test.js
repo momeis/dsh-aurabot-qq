@@ -187,7 +187,7 @@ function setup(t) {
     },
     memory: { dailyConsolidate: false },
   })
-  const make = () => createMemoryStore({ getConfig: () => cfg, hub, log })
+  const make = () => createMemoryStore({ getConfig: () => cfg, hub, log, accountSelfId: () => 'bot' })
   const state = () => readMemoryState(dir)
   t.after(() => {
     if (previous === undefined) delete process.env.AURABOT_DATA_DIR
@@ -476,21 +476,13 @@ test('面板注册人物记忆及四个子页，旧人格页仍可访问', () =>
   assert.equal(panel.nativePages.persona, undefined)
   assert.doesNotMatch(panel.nativePages.mood.toString(), /ProfilesCard/)
 
-  const render = () => {
+  const render = page => {
     hook = 0
-    return panel.PersonaMemory({ toast() {} })
+    return panel.PersonaMemory({ toast() {}, page })
   }
-  let tree = render()
-  const seg = tree.children[0].children[0]
-  assert.deepEqual(
-    Array.from(seg.props.options, (o) => o.label),
-    ['人物墙', '群印象', '时间轴'],
-  )
-  assert.equal(tree.children[1].type.name, 'PersonaWall')
-  seg.props.onChange('chats')
-  assert.equal(render().children[1].type.name, 'PersonaChats')
-  seg.props.onChange('timeline')
-  assert.equal(render().children[1].type.name, 'PersonaTimeline')
+  assert.equal(render('wall').children[1].type.name, 'PersonaWall')
+  assert.equal(render('chats').children[1].type.name, 'PersonaChats')
+  assert.equal(render('timeline').children[1].type.name, 'PersonaTimeline')
 
   const text = (node) =>
     node == null || node === false
@@ -540,7 +532,7 @@ test('相处经验归到人物和群下面；只有经验的人和群也列得�
   )
 })
 
-test('私聊里有相处经验时画像同名字段不重复；群里的个人画像照带', (t) => {
+test('私聊里有相处经验时画像同名字段不重复；群里不渲染私聊画像', (t) => {
   const s = setup(t)
   const mem = s.make()
   mem.savePersonaPerson('424242', {
@@ -628,7 +620,7 @@ const relation = (over) => ({
   ...over,
 })
 
-test('人物关系：同一对人只留最新的，别的聊天看不到，主人私聊都看得到', (t) => {
+test('人物关系：同一对人只留最新的，别的聊天看不到，主人私聊也不读取其他群的关系', (t) => {
   const s = setup(t)
   const mem = s.make()
   mem.saveRelation(relation())
@@ -639,7 +631,7 @@ test('人物关系：同一对人只留最新的，别的聊天看不到，主�
   const owner = { kind: 'private', userId: OWNER, chatId: `private:${OWNER}#qq/adapter-onebot` }
   const here = { kind: 'group', groupId: '777', chatId: 'group:777#qq/adapter-onebot' }
   const there = { kind: 'group', groupId: '888', chatId: 'group:888#qq/adapter-onebot' }
-  assert.match(mem.lookupPerson(owner, '424242').message, /前女友/)
+  assert.doesNotMatch(mem.lookupPerson(owner, '424242').message, /前女友/)
   assert.match(mem.lookupPerson(here, '424242', ['424242']).message, /前女友/)
   assert.doesNotMatch(mem.lookupPerson(there, '424242', ['424242']).message, /前女友/)
   const id = mem.personaPerson('424242').relations[0].id
@@ -653,11 +645,12 @@ test('查人物：别人查不到主人，也看不到不在场的人的小档�
   mem.savePersonaPerson('424242', { text: '私聊里说过的心事', persona: '安静' })
   const owner = { kind: 'private', userId: OWNER, chatId: `private:${OWNER}#qq/adapter-onebot` }
   const group = { kind: 'group', groupId: '777', chatId: 'group:777#qq/adapter-onebot' }
-  assert.match(mem.lookupPerson(owner, '424242').message, /心事/)
-  assert.match(
+  assert.doesNotMatch(mem.lookupPerson(owner, '424242').message, /心事/)
+  assert.match(mem.lookupPerson({ kind: 'private', userId: '424242', chatId: 'private:424242#qq/adapter-onebot' }, '424242').message, /心事/)
+  assert.doesNotMatch(
     mem.lookupPerson(group, '424242', ['424242']).message,
     /心事/,
-    '本人在说话就能看自己的',
+    '本人正在群里发言也不能透露其私聊内容',
   )
   assert.match(
     mem.lookupPerson(group, '424242', ['1']).message,
@@ -668,7 +661,7 @@ test('查人物：别人查不到主人，也看不到不在场的人的小档�
   assert.equal(mem.lookupPerson(group, '', ['1']).ok, false)
 })
 
-test('查群印象：群里只看当前群，别人私聊看不了，主人能查任意群', (t) => {
+test('查群印象：群里只看当前群，别人私聊看不了，主人只可查授权历史的群', (t) => {
   const s = setup(t)
   const mem = s.make()
   const owner = { kind: 'private', userId: OWNER, chatId: `private:${OWNER}#qq/adapter-onebot` }
@@ -681,6 +674,9 @@ test('查群印象：群里只看当前群，别人私聊看不了，主人能�
     mem.lookupChat({ kind: 'private', userId: '5', chatId: 'private:5#qq/adapter-onebot' }).ok,
     false,
   )
+  assert.doesNotMatch(mem.lookupChat(owner, '777').message, /热闹/)
+  s.cfg.inboundAccess.groups = [{ platform: 'qq', id: '777' }]
+
   assert.match(mem.lookupChat(owner, '777').message, /热闹/)
   assert.match(mem.lookupChat(owner).message, /777/)
 })

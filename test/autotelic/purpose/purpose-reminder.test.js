@@ -26,7 +26,7 @@ function textOf(at) {
 }
 const intentionsPath = () => join(process.env.AURABOT_DATA_DIR, 'purpose', 'intentions.json')
 
-function setup({ remind = {}, extPurpose = {}, onTurnEnd = () => ({ ok: true }) } = {}) {
+function setup({ remind = {}, extPurpose = {}, onTurnEnd = () => ({ ok: true, raw: '/' }) } = {}) {
   const cfg = normalize({
     enabled: true,
     owners: [{ platform: 'qq', userId: String(OWNER) }],
@@ -165,20 +165,73 @@ test('可以手动关闭指定提醒', () => {
   assert.equal(p.closeReminder('missing').ok, false)
 })
 
-test('夜间计划的问候遇到当天聊天自动撤销，明确预约仍按原文发出', async (t) => {
+test('当天聊天不撤销问候，到点优先送达明确预约，再由人格决定', async (t) => {
   const base = new Date(2026, 11, 10, 23).getTime()
   t.mock.method(Date, 'now', () => base)
-  const { p, hub, pushed } = setup()
+  const { p, hub, pushed } = setup({ onTurnEnd: () => ({ ok: true, raw: '<message>该打卡啦</message>' }) })
   const at = new Date(2026, 11, 11, 8).getTime()
   assert.ok(p.addIntention(textOf(at), '给小学道早安', 'greeting').ok)
   assert.ok(p.addReminder(textOf(at), '八点打卡').ok)
   hub.lastOwnerChatAt = at - 10 * 60_000
   Date.now.mock.mockImplementation(() => at)
   await p.tick()
-  assert.deepEqual(
-    pushed.map((row) => row.text),
-    ['提醒你：八点打卡'],
-  )
+  assert.match(pushed[0].text, /精确预约.*八点打卡.*10 分钟前/s)
+  assert.equal(pushed[1].text, '<message>该打卡啦</message>')
+  await p.tick()
+  assert.match(pushed[2].text, /自主计划.*刚刚已经聊过.*没有收到回复/s)
   assert.equal(p.state().intentions.length, 0)
   assert.equal(p.state().reminders.length, 0)
+})
+
+test('周期预约按本地日历推进，沉默不重试，离线错过多轮后只唤醒当前一轮', async t => {
+  const at = (day, hour = 9) => new Date(2026, 11, day, hour).getTime()
+  let clock = at(1, 8)
+  t.mock.method(Date, 'now', () => clock)
+  const { p, pushed, hub } = setup()
+  const plan = p.addReminder(textOf(at(1)), '每天问候', '', 'daily')
+  assert.ok(plan.ok)
+  assert.equal(p.addReminder(textOf(at(1)), '无效', '', 'other').ok, false)
+  clock = at(1)
+  await Promise.all([p.tickAppointments(), p.tickAppointments()])
+  assert.equal(pushed.length, 1)
+  assert.match(pushed[0].text, /周期任务到点/)
+  assert.equal(p.reminders()[0].nextAt, at(2))
+  assert.equal(p.reminders()[0].attempts, 0)
+  clock = at(6)
+  hub.runTurnInChat = async () => ({ ok: true, raw: '<message>今天有空一起吃饭吗？</message>' })
+  await p.tickAppointments()
+  assert.equal(pushed.length, 2)
+  assert.match(pushed[1].text, /今天有空一起吃饭吗/)
+  assert.equal(p.reminders()[0].nextAt, at(7))
+  assert.equal(p.closeReminder(plan.id).ok, true)
+  const weekly = p.addReminder(textOf(at(7)), '每周问候', '', 'weekly')
+  clock = at(7)
+  await p.tickAppointments()
+  assert.equal(p.reminders()[0].nextAt, at(14))
+  assert.equal(p.closeReminder(weekly.id).ok, true)
+})
+
+test('精确预约可以静默，模型出错依照重试设置处理，生成时取消则丢弃草稿', async t => {
+  let clock = new Date(2026, 11, 2, 8).getTime()
+  t.mock.method(Date, 'now', () => clock)
+  const { p, pushed, hub } = setup()
+  const add = () => p.addReminder(textOf(clock + 60000), '叫我起床')
+  add()
+  clock += 60000
+  await p.tickAppointments()
+  assert.equal(p.reminders().length, 0)
+  assert.equal(pushed.length, 1)
+  const plan = add()
+  hub.runTurnInChat = async () => ({ ok: false, error: '生成失败' })
+  clock += 60000
+  await p.tickAppointments()
+  assert.equal(p.reminders()[0].attempts, 1)
+  hub.runTurnInChat = async () => {
+    assert.ok(p.closeReminder(plan.id).ok)
+    return { ok: true, raw: '<message>过期草稿</message>' }
+  }
+  clock += 300000
+  await p.tickAppointments()
+  assert.equal(p.reminders().length, 0)
+  assert.equal(pushed.length, 1)
 })

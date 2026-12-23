@@ -400,6 +400,19 @@ export function createIdentityDirectory(
       const row = rows.get(keyOf(key))
       return row?.nickname || row?.alias || row?.name || ''
     },
+    conversationTargets(platform: string, botId: string, groupsOnly: boolean) {
+      const targets = new Map<string, { kind: TargetType; id: string; name: string }>()
+      for (const row of rows.values()) {
+        if (row.platform !== platform || (botId && row.botId !== botId)) continue
+        const { kind, id } = row
+        if (kind === 'user' || (groupsOnly && kind === 'private')) continue
+        const user = kind === 'private' && rows.get(keyOf({ ...row, kind: 'user' }))
+        const name = row.alias || row.name || (user && (user.alias || user.name)) || id
+        const key = kind + ':' + id
+        if (!targets.has(key) || name !== id) targets.set(key, { kind, id, name })
+      }
+      return targets
+    },
     labelsFor(ids: Set<string>, users: boolean) {
       const found: Array<SubjectKey & { label: string }> = []
       for (const row of rows.values()) {

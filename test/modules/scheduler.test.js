@@ -91,3 +91,31 @@ test('运行服务按相反顺序清理，失败不影响其他服务，重复�
   await s.stop()
   assert.deepEqual(log, [3, 'warn', 1])
 })
+
+test('切换时区后只调整尚未到期的日历任务', (t) => {
+  const previous = process.env.TZ
+  const now = Date.UTC(2026, 0, 1)
+  t.mock.method(Date, 'now', () => now)
+  const tasks = createScheduler()
+  const service = tasks.bind('clock', (off) => {
+    t.after(off)
+    return off
+  }, async (fn) => fn())
+  t.after(() => {
+    if (previous === undefined) delete process.env.TZ
+    else process.env.TZ = previous
+  })
+  process.env.TZ = 'UTC'
+  const hour = 3600000
+  const dates = () => tasks.list().map(row => (row.next - now) / hour)
+  service.every('间隔', hour * 4, () => {})
+  service.at('预约', now + hour * 5, () => {})
+  const cancel = service.cron('每天九点', '0 9 * * *', () => {})
+  assert.deepEqual(dates(), [4, 5, 9])
+  process.env.TZ = 'Asia/Shanghai'
+  tasks.rescheduleCron()
+  assert.deepEqual(dates(), [1, 4, 5])
+  cancel()
+  tasks.rescheduleCron()
+  assert.deepEqual(dates(), [4, 5])
+})

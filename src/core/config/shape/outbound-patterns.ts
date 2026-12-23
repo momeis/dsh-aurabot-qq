@@ -14,16 +14,43 @@ const oldKeyValuePattern = String.raw`\b(?:api[_-]?key|access[_-]?token|client[_
 const keyValueSecretPattern = oldKeyValuePattern.replace('api[_-]?', 'api[ _-]?')
 const privateKeyPattern = String.raw`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`
 
+// Keep each editable row focused on one path, host or credential format.
+const host = (pattern: string) => String.raw`(?<![\w.-])${pattern}(?![\w.-])`
+const path = (pattern: string) => String.raw`(?<![\w./:%-])/${pattern}`
 export const defaultPatterns = [
-  windowsPathPattern,
-  unixPathPattern,
-  internalAddressPattern,
-  credentialPattern,
+  String.raw`\b[A-Z]:[\\/][^\s<>|]+`,
+  String.raw`file:\/\/`,
+  String.raw`\\\\[\w.-]+\\[^\s<>|]+`,
+  previousUnixPathPattern,
+  path(String.raw`[\p{L}\p{N}_.-]+/[\p{L}\p{N}_.-]+`),
+  path(String.raw`[\p{L}\p{N}_-]+\.[\p{L}\p{N}_-]+`),
+  path(String.raw`(?:home|etc|var|usr|tmp|root|Users|Volumes|mnt|opt)(?![\w.-])`),
+  host('localhost'),
+  host(String.raw`(?:[\w-]+\.)+(?:lan|local|internal)`),
+  host(String.raw`(?:127|10)(?:\.\d{1,3}){3}`),
+  host(String.raw`(?:169\.254|192\.168)(?:\.\d{1,3}){2}`),
+  host(String.raw`172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}`),
+  host(String.raw`0\.0\.0\.0`),
+  String.raw`(?<![\w:])::1(?![\w:])`,
+  String.raw`(?<![\w:])(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):[\da-f:]+(?![\w:])`,
+  String.raw`\b(?:sk|ab|kg)[-_][\w-]{4,}\b`,
+  String.raw`\b(?:sk|ab|kg)(?=[a-z\d]*\d)[a-z\d]{12,}\b`,
+  String.raw`\bapi[ _-]?key[-_][\w-]{4,}\b`,
+  String.raw`\bgh[pousr]_[A-Za-z0-9]{20,}\b`,
+  String.raw`\bAKIA[A-Z0-9]{16}\b`,
   keyValueSecretPattern,
   privateKeyPattern,
 ]
 
 const previousDefaultPatternSets: string[][] = [
+  [
+    windowsPathPattern,
+    unixPathPattern,
+    internalAddressPattern,
+    credentialPattern,
+    keyValueSecretPattern,
+    privateKeyPattern,
+  ],
   [
     windowsPathPattern,
     previousUnixPathPattern,

@@ -1,3 +1,5 @@
+import { redact } from '../core/support/log/redact.ts'
+
 export interface JsonSchemaProp {
   type?: 'string' | 'integer' | 'number' | 'boolean' | 'array' | 'object'
   description?: string
@@ -18,9 +20,24 @@ export interface ToolContentBlock {
 
 export type ToolResult = unknown
 
-interface RenderedValue {
-  ok?: boolean
-  message?: string
+function defaultToolText(value: ToolResult): string {
+  if (value == null) return '✓'
+  let data = value
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const { ok, message, ...fields } = value as Record<string, unknown>
+    const label = typeof message === 'string' && message.trim() ? message : ''
+    if (ok === false) return '✗ ' + (label || '没成功')
+    if (label) return label
+    if (!Object.keys(fields).length) return '✓'
+    data = fields
+  }
+  // 只对自动展开的数据做脱敏和限长。工具自己的消息和自定义渲染仍由插件控制。
+  const serialized = typeof data === 'string' ? data : JSON.stringify(data, (key, item) =>
+    /(?:password|passwd|secret|token|authorization|cookie|api[_-]?key|private[_-]?key)$/i.test(key)
+      ? '***' : item)
+  const text = redact(serialized)
+  const suffix = '…（结果已截断）'
+  return text.length > 4000 ? text.slice(0, 4000 - suffix.length) + suffix : text || '✓'
 }
 
 export interface DefineToolOptions {
@@ -110,17 +127,7 @@ export function defineTool({
     parameters,
     output: {
       schema: outputSchema ?? toolResultSchema(),
-      render:
-        render ||
-        ((_args, value) => {
-          const v = (value ?? {}) as RenderedValue
-          return [
-            {
-              type: 'text',
-              text: v.ok === false ? '✗ ' + (v.message || '没成功') : v.message || '✓',
-            },
-          ]
-        }),
+      render: render ?? ((_args, value) => [{ type: 'text', text: defaultToolText(value) }]),
     },
     async execute(args, exec) {
       try {

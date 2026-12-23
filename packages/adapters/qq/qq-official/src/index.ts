@@ -1,3 +1,4 @@
+import { emitAdapterMessage } from '../../../../../src/core/message/satori/event.ts'
 import type {
   AdapterRuntime,
   AdapterSpec,
@@ -101,7 +102,7 @@ export function createQQOfficialBotSpec(defaults: QQOfficialBotSpecOptions = {})
           if (bot.status !== 'online') return
           const message = inboundOf(type, data)
           if (message) {
-            bot.dispatch(message, () => runtime.emitMessage({ ...message, sn }))
+            bot.dispatch(message, () => emitAdapterMessage(runtime, { ...message, sn }))
             return
           }
           const memberEvents = {

@@ -13,7 +13,7 @@ import {
   ordered,
   readArchived,
   readKeptVisible,
-  environmentReady,
+  autoArchived,
   writeArchived,
 } from './nav-order.ts'
 import { MoreApps } from './nav-more.ts'
@@ -105,6 +105,7 @@ const TABS: TabDef[] = [
   { id: 'appearance', label: '外观' },
   { id: 'about', label: '关于' },
   { id: 'logs', label: '日志' },
+  { id: 'messages', label: '实时消息' },
   { id: 'database', label: '数据库' },
 ]
 
@@ -157,10 +158,12 @@ export const pagePlugin = (tab) =>
     : Object.keys(BUILTIN_PAGES).find((id) => BUILTIN_PAGES[id] === tab)
 export function automaticArchive(tabs, mods, kept: string[]) {
   const visible = new Set(kept)
-  const ready = new Set(mods.filter(environmentReady).map((m) => m.id))
+  const ready = new Set(mods.filter(autoArchived).map((m) => m.id))
   return tabs
     .filter(
-      (t) => !t.instance && !t.page && !visible.has(t.id) && ready.has(t.ext || pagePlugin(t.id)),
+      (t) => !visible.has(t.id) && (
+        t.id === 'page:/sandbox' || (!t.instance && !t.page && ready.has(t.ext || pagePlugin(t.id)))
+      ),
     )
     .map((t) => t.id)
 }
@@ -273,7 +276,8 @@ const NAV_ALIAS = {
   manage: '管理功能 功能管理 聊天命令 指令管理 指令配置 别名 权限 冷却 禁用 AI 工具 调试',
   bots: '机器人 适配器 平台 在线 多平台 接入 连接 重连 诊断 主人',
   connect: '工作区 会话 文件夹',
-  character: '人设 性格 设定 头像',
+  character: '人设 性格 设定 头像 群聊角色 人格分配',
+  'ext:server-satori': 'Satori 服务端 server satori server-satori',
   access: '会话限制 主人 平台白名单 平台黑名单 权限 群管 改资料',
   group:
     '群聊 发言 白名单 仅模块 主动 窗口 插话 旁听 静默 合并 不回应 不理 屏蔽 黑名单 通用设置 继续回应 回复方式 权限与限制',
@@ -297,6 +301,8 @@ const NAV_ALIAS = {
   modules: '扩展 自己写 模板 安全模式',
   market: '模块 市场 插件 社区 下载 安装 群管',
   logs: '日志 报错',
+  messages: '实时消息 聊天 收发 私聊 群聊',
+  'page:/sandbox': '聊天沙盒 sandbox 模拟用户 测试',
   about: '关于 关于我们 版本 许可 鸣谢 开源',
   backup: '备份 恢复 换电脑 迁移 导入 导出',
 }
@@ -468,8 +474,8 @@ function NavBar({
   const groups = [...SETTINGS_GROUP_NAMES]
   const pages = tabs.filter((t) => t.page && t.id !== 'page:/sandbox').map((t) => t.id)
   const primaryWorkbench = ['overview', 'global', 'archive']
-  const moreWorkbench = ['page:/sandbox', 'database', 'logs', ...pages]
-  const workbench = [...primaryWorkbench, ...moreWorkbench].filter((id) => byId.has(id))
+  const moreWorkbench = ['messages', 'database', ...pages]
+  const workbench = [...primaryWorkbench, ...moreWorkbench, 'logs'].filter((id) => byId.has(id))
   const defaults: Record<string, string[]> = { groups, workbench }
   groups.forEach((g) => (defaults[g] = []))
   let archivedTotal = 0
@@ -576,10 +582,11 @@ function NavBar({
       'M3.5 4h17a.5.5 0 0 1 .5.5v3H3v-3a.5.5 0 0 1 .5-.5zM4.5 7.5h15l-1 11.5a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19L4.5 7.5zM9.5 12h5',
     group: chatIcon,
     logs: logIcon,
+    messages: 'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2zM7 9h10M7 13h6',
     database: databaseIcon,
   }
   const isEntry = (id) =>
-    Boolean(byId.get(id)?.page) || ['database', 'logs', 'archive'].includes(id)
+    Boolean(byId.get(id)?.page) || ['messages', 'database', 'logs', 'archive'].includes(id)
   const grip = (
     <span className="v2-grip" aria-hidden>
       ⠿
@@ -661,7 +668,7 @@ function NavBar({
   }
   const orderedApps = arrange('workbench')
   const topWorkbenchIds = primaryWorkbench.filter((id) => byId.has(id))
-  const moreItems = orderedApps.filter((id) => !topWorkbenchIds.includes(id))
+  const moreItems = orderedApps.filter((id) => moreWorkbench.includes(id))
   const moreIconPath =
     'M4 5.5A1.5 1.5 0 0 1 5.5 4h4A1.5 1.5 0 0 1 11 5.5v4A1.5 1.5 0 0 1 9.5 11h-4A1.5 1.5 0 0 1 4 9.5zM13 5.5A1.5 1.5 0 0 1 14.5 4h4A1.5 1.5 0 0 1 20 5.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13 9.5zM4 14.5A1.5 1.5 0 0 1 5.5 13h4a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 9.5 20h-4A1.5 1.5 0 0 1 4 18.5zM13 14.5a1.5 1.5 0 0 1 1.5-1.5h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5z'
   const resetMenu = (scope) =>
@@ -750,6 +757,7 @@ function NavBar({
               {moreItems.map((id) => item(id))}
             </MoreApps>
           )}
+          {item('logs')}
         </section>
         <section data-region="settings" hidden={!visibleGroups.length}>
           {indicator('settings')}

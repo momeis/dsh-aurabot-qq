@@ -144,6 +144,11 @@ function readBody(req: http.IncomingMessage, limit = 1024 * 1024): Promise<Recor
   })
 }
 
+export interface SatoriRoutes {
+  request: http.RequestListener
+  upgrade(req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer): void
+}
+
 export function createSandboxServer(options: SandboxServerOptions = {}) {
   const host = options.host || '127.0.0.1'
   const hostname =
@@ -216,6 +221,7 @@ export function createSandboxServer(options: SandboxServerOptions = {}) {
   }
   let sn = 0
   let server: http.Server | null = null
+  let satori: SatoriRoutes | undefined
   let removePage: (() => void) | undefined
   let closing = false
   let starting: Promise<{ url: string; port: number }> | undefined
@@ -707,6 +713,7 @@ export function createSandboxServer(options: SandboxServerOptions = {}) {
     }
     if (closing) throw Error('沙盒启动已取消')
     server = http.createServer((req, res) => {
+      if (satori && req.url?.startsWith('/satori/v1/')) return satori.request(req, res)
       handler(req, res).catch((error) => {
         log(`沙盒请求出错：${error?.message || error}`)
         if (!res.headersSent)
@@ -717,7 +724,8 @@ export function createSandboxServer(options: SandboxServerOptions = {}) {
         else res.end()
       })
     })
-    server.on('upgrade', (req, socket: any) => {
+    server.on('upgrade', (req, socket: any, head) => {
+      if (satori && req.url?.startsWith('/satori/v1/')) return satori.upgrade(req, socket, head)
       if (
         req.url?.split('?')[0] !== '/v1/events' ||
         (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)
@@ -852,6 +860,14 @@ export function createSandboxServer(options: SandboxServerOptions = {}) {
       if (!asset) throw Error('沙盒附件已不存在')
       if (asset.size > limit) throw Error('沙盒附件超过读取大小限制')
       return history.bytes(path, 0, asset.size)
+    },
+    mountSatori(routes: SatoriRoutes) {
+      if (!boundPort()) throw Error('聊天沙盒尚未启动')
+      if (satori) throw Error('Satori 服务端已挂载')
+      satori = routes
+      return () => {
+        if (satori === routes) satori = undefined
+      }
     },
     get url() {
       return addressOf()

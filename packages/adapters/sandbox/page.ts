@@ -18,6 +18,9 @@ const accents = readFileSync(
   ),
   'utf8',
 )
+const feedStyles = readFileSync(new URL(
+  source ? '../../../client/tabs/system/message-feed.css' : './web/message-feed.css', import.meta.url,
+), 'utf8')
 const adaptiveSchemes = schemeIds.filter(followsMode).join(' ')
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -31,6 +34,8 @@ const assets = new Map([
   ['/markdown-it.js', ['markdown-it.min.js', 'text/javascript']],
 ])
 
+if (source) assets.set('/preview.ts', ['preview.ts', 'text/javascript'])
+if (source) assets.set('/feed-row.ts', ['feed-row.ts', 'text/javascript'])
 if (source) assets.set('/microphone.ts', ['microphone.ts', 'text/javascript'])
 
 export async function servePage(
@@ -53,6 +58,7 @@ export async function servePage(
       appearanceCss +
         accents +
         Object.entries(themes).map(paletteCss).join('\n') +
+        feedStyles +
         data +
         typographyCss(':root'),
     )

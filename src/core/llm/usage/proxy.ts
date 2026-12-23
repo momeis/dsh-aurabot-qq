@@ -46,7 +46,7 @@ export function modelProxy(
   }
 }
 
-function modelRequest(options) {
+function modelRequest(options, visibleTool?: (id: string, name: string) => boolean) {
   if (Array.isArray(options.messages)) {
     const snapshot = (m) =>
       m.role === 'user' && m.source?.kind === 'runtime-context' && m.source.form === 'snapshot'
@@ -59,14 +59,15 @@ function modelRequest(options) {
   const hidden = new Set<string>()
   const active = new Set<string>()
   for (const tool of options.tools ?? []) {
-    if (!tool.name.startsWith(AURA_TOOL_PREFIX)) continue
-    if (tool.deferLoading === true) hidden.add(tool.name)
+    if ((tool.name.startsWith(AURA_TOOL_PREFIX) && tool.deferLoading === true) ||
+        visibleTool?.(options.sessionId, tool.name) === false) hidden.add(tool.name)
     else active.add(tool.name)
   }
   const history = options.toolHistory
   if (history) {
     const excludeStale = ({ name }) => {
-      if (name.startsWith(AURA_TOOL_PREFIX) && !active.has(name)) hidden.add(name)
+      // Native tools can also disappear when the speaker or execution mode changes.
+      if (!active.has(name)) hidden.add(name)
     }
     history.tools.forEach(excludeStale)
     for (const update of history.updates) update.additions.forEach(excludeStale)
@@ -100,6 +101,7 @@ export function sessionStreamProxy(
   onFailure?: (provider: string, error: unknown) => void,
   stream?: (request: any) => AsyncIterable<any>,
   remember?: (id: string, parts?: ChatParts) => void,
+  visibleTool?: (id: string, name: string) => boolean,
 ) {
   function owningChat(id?: string) {
     const seen = new Set<string>()
@@ -120,7 +122,7 @@ export function sessionStreamProxy(
         chat = chatOfSession(options.sessionId)
         sessionEvent = Boolean(remember && chat && options.toolHistory)
         if (chat && /^(private|group|channel):/.test(chat)) {
-          if (stream) request = modelRequest(options)
+          if (stream) request = modelRequest(options, visibleTool)
           parts = observeChat?.(request)
           if (sessionEvent) remember(options.sessionId, parts || undefined)
         }

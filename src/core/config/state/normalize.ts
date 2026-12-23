@@ -1,3 +1,4 @@
+import { timeZoneId } from '../../support/time/time-zone.ts'
 import { normalizeVolcanoCloneModel } from '../shape/volcano.ts'
 import { profileError } from '../runtime-profiles.ts'
 import { normalizeRanges } from '../../bot/adapter-range.ts'
@@ -17,7 +18,7 @@ import { normalizeChatModels } from '../chat-model.ts'
 import { normalizeBotOverrides } from '../bot-overrides.ts'
 import { normalizeCommandOverrides } from '../../pipeline/overrides.ts'
 import { normalizePluginFilters } from '../../module/filter.ts'
-import { inputWaitLimit, normalizeRoomSettings } from '../../../chat/policy/room-settings.ts'
+import { inputWaitLimit, normalizeInputWait, normalizeRoomSettings } from '../../../chat/policy/room-settings.ts'
 import { DEFAULT_GROUP_POLICY } from '../../../chat/policy/rules/group.ts'
 import { LEVELS } from '../../../chat/policy/rules/access.ts'
 import { DELEGATED_COMMANDS, isDelegatedCommandKey } from '../../../chat/policy/rules/delegation.ts'
@@ -170,9 +171,11 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   c.delegatedFiles = fileGrants(c.delegatedFiles)
   delete (c as RawConfig).longTasks
   delete (c as RawConfig).forceDelegation
-  c.delegateAdminHost = bool(c.delegateAdminHost, false)
+  if (raw?.delegateAdminHost === true && Number(raw.permissionVersion ?? 0) < 3 &&
+      !c.permissions.level4.includes('harness')) c.permissions.level4.push('harness')
+  for (const key of ['delegateAdminHost', 'taskStrategy', 'subagentBackground']) delete (c as RawConfig)[key]
   c.delegatedTaskMinutes = Math.max(1, Math.min(1440, Math.round(Number(c.delegatedTaskMinutes) || 180)))
-  c.subagentBackground = bool(c.subagentBackground, false)
+  c.timeZone = timeZoneId(c.timeZone)
   const minutes = Number(c.modelAlerts?.minutes)
   c.modelAlerts = {
     enabled: c.modelAlerts?.enabled === true,
@@ -504,6 +507,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
     modelTimeoutMs: Math.round(num(c.chat.acpSanitize?.modelTimeoutMs, 4000, 500, 15000)),
   }
   c.chat.maxInputWaitSec = inputWaitLimit(c.chat.maxInputWaitSec, DEFAULTS.chat.maxInputWaitSec)
+  c.chat.inputWait = normalizeInputWait(c.chat.inputWait)
   c.chat.turnTimeoutMinutes = num(c.chat.turnTimeoutMinutes, 30, 0, 180)
   c.memory.recallCount = num(c.memory.recallCount, 6, 0, BIG)
 
@@ -586,12 +590,8 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   c.memory.preferPersonal = bool(c.memory.preferPersonal, true)
   for (const k of ['instantCommands', 'groupMemory', 'searchRrf'])
     c.memory[k] = bool(c.memory[k], true)
-  c.memory.sharing =
-    rawMemory.sharing === 'off' || rawMemory.sharing === 'owner' || rawMemory.sharing === 'groups'
-      ? rawMemory.sharing
-      : g.ownerBrief.enabled === false
-        ? 'off'
-        : 'groups'
+  c.memory.sharing = rawMemory.sharing === 'off' || (!rawMemory.sharing && g.ownerBrief.enabled === false)
+    ? 'off' : 'owner'
   c.memory.sharedGroups = channelIdList(rawMemory.sharedGroups ?? g.ownerBrief.groups)
   c.memory.sharedLines = num(rawMemory.sharedLines ?? g.ownerBrief.lines, 24, 1, 30)
   c.memory.crossContext = bool(c.memory.crossContext, false)

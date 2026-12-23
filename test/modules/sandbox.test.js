@@ -260,7 +260,7 @@ test('沙盒网页实时及历史 Markdown、语音录制与附件回放', async
     200,
   )
   async function assertBubbles() {
-    await page.waitForSelector('#log .row:nth-child(3)')
+    await page.waitForSelector('#log article:nth-child(3)')
     const result = await page.$$eval('#log .bubble', (bubbles) =>
       bubbles.map((bubble) => ({
         text: bubble.textContent,

@@ -25,7 +25,6 @@ export function createSessionReset({
   sendChain,
   isCreating,
   noticesFor,
-  saidElsewhere,
   currentMedia,
   scenes = undefined,
   forgetTasks = (_sid: string) => {},
@@ -110,7 +109,7 @@ export function createSessionReset({
     busyTurns.delete(chatId)
     busySessions.delete(chatId)
     noticesFor.delete(chatId)
-    saidElsewhere.delete(chatId)
+    chatLog.clearProactive(chatId)
     currentMedia()?.clear(chatId)
     for (const [groupId, entries] of groupBuf) {
       groupBuf.set(

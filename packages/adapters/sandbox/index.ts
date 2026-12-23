@@ -15,7 +15,7 @@ import { icon } from './client.ts'
 export const inject = ['database']
 export const name = 'adapter-sandbox'
 export const kind = 'adapter'
-export const usage = '打开 **聊天沙盒** 后发送一条消息，即可在本机测试指令、插件和 AI 回复。'
+export const usage = '在 **收纳箱** 打开 **聊天沙盒** 后发送一条消息，即可在本机测试指令、插件和 AI 回复。'
 export const version = '1.0.0'
 export const description = '通过本地 Satori 连接测试指令、插件与 AI 对话'
 export const reloadOnConfig = true
@@ -112,6 +112,14 @@ export function apply(
     if (disposed) return
     error = cause instanceof Error ? cause.message : String(cause)
     ctx.logger.warn('沙盒启动失败', error)
+  })
+  ctx.provide?.('sandbox-satori', {
+    async endpoint() {
+      await ready
+      if (disposed || !server.running) throw Error(error || '聊天沙盒未启动')
+      return server.url + '/satori/v1'
+    },
+    mount: server.mountSatori,
   })
   ctx.server.get('/sandbox/status', () => ({
     ok: !error,

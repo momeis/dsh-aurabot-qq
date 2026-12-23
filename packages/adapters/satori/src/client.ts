@@ -30,6 +30,7 @@ export interface SatoriGuild {
 
 export interface SatoriMessage {
   id: string
+  created_at?: number
   content?: string
 }
 

@@ -63,7 +63,7 @@ test('沿用宿主认证身份读取版本和确认回退，非所有者不能�
     assert.match((await request(versions, peer)).message, /所有者/)
     assert.match((await request('/panel/v2/install', peer, { confirm: true, version })).message, /所有者/)
     assert.match((await request(rollback, peer, confirm)).message, /所有者/)
-    assert.equal((await request('/database/edit', peer, {})).owner, false)
+    assert.equal((await request('/database/edit', peer, {})).code, 'PANEL_OWNER')
   }
   assert.equal(listing.mock.callCount(), 0)
   assert.equal((await request('/database/edit', owner, {})).owner, true)

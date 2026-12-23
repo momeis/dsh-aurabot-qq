@@ -1,7 +1,9 @@
+import { inboundFromEvent } from '../../../../src/core/message/satori/event.ts'
 import type {
   AdapterRuntime,
   AdapterSpec,
   InboundMessage,
+  SatoriMessageInput,
 } from '../../../../src/types/adapter/adapter.ts'
 import type {
   BotLike,
@@ -514,36 +516,39 @@ async function render(
   return prepare ? prepare(body) : body
 }
 
+function messageInput(
+  event: SatoriEvent,
+  bot: { rememberDirect(userId: string, channelId: string): void },
+): SatoriMessageInput | null {
+  if (event.type !== 'message-created' || !event.message) return null
+  const user = mapUser(event.user)
+  const id = String(event.channel?.id ?? '')
+  if (!user.id || !id) return null
+  const direct = event.channel?.type === CHANNEL_DIRECT
+  if (direct) bot.rememberDirect(user.id, id)
+  return {
+    type: 'message-created',
+    id: event.id == null ? undefined : String(event.id),
+    sn: event.sn,
+    timestamp: Number(event.timestamp) || Date.now(),
+    user,
+    channel: { ...event.channel, id, type: direct ? 1 : 0 },
+    guild: event.guild?.id == null ? undefined : { ...event.guild, id: String(event.guild.id) },
+    member: direct ? undefined : event.member,
+    message: {
+      content: event.message.content,
+      created_at: event.message.created_at,
+      id: event.message.id == null ? undefined : String(event.message.id),
+    },
+  }
+}
+
 export function inboundOf(
   event: SatoriEvent,
   bot: { rememberDirect(userId: string, channelId: string): void },
 ): InboundMessage | null {
-  if (event.type !== 'message-created' || !event.message) return null
-  const userId = String(event.user?.id ?? '')
-  const channelId = String(event.channel?.id ?? '')
-  if (!userId || !channelId) return null
-
-  const direct = event.channel?.type === CHANNEL_DIRECT
-  if (direct) bot.rememberDirect(userId, channelId)
-  const elements = fromSatori(event.message.content ?? '')
-  return {
-    type: direct ? 'private' : 'group',
-    channelId,
-    userId,
-    userName: String(event.user?.nick || event.user?.name || userId),
-    ...(!direct && event.member?.nick && { memberName: event.member.nick }),
-    channelName: event.channel?.name,
-    guildName: event.guild?.name,
-    eventId: event.id == null ? undefined : String(event.id),
-    author: mapUser(event.user, userId),
-    content: toText(elements),
-    elements,
-    sn: event.sn,
-    messageId: event.message.id != null ? String(event.message.id) : undefined,
-    guildId: event.guild?.id != null ? String(event.guild.id) : undefined,
-    timestamp: Number(event.timestamp) || Date.now(),
-    raw: event,
-  }
+  const input = messageInput(event, bot)
+  return input && inboundFromEvent(input, { raw: event })
 }
 
 export function satoriAdapter(
@@ -666,9 +671,11 @@ export function satoriAdapter(
             runtime.statusChanged?.()
           }
           if (bot.status !== 'online') return
-          const message = inboundOf(event, bot)
-          if (message) {
-            runtime.emitMessage(message)
+          if (event.type === 'message-created') {
+            const input = messageInput(event, bot)
+            if (!input) return
+            if (runtime.emitSatori) runtime.emitSatori(input, { raw: event })
+            else runtime.emitMessage(inboundFromEvent(input, { raw: event }))
             return
           }
           runtime.emitEvent?.(event.type, event)

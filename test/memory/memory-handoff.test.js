@@ -417,7 +417,11 @@ test('新会话首轮 prompt 用既有锚点只注入一次交接摘要并 ack',
   const logs = new Map([
     [
       dayKey(),
-      [row(chatId, A, '今天想去爬山'), row(chatId, BOT, '好呀，几点出发？'), row(chatId, A, '明早再定')],
+      [
+        row(chatId, A, '今天想去爬山', { t: Date.now() - 180_000, selfId: '20000002', personaId: 'dafeiyu' }),
+        row(chatId, BOT, '好呀，几点出发？', { t: Date.now() - 120_000, selfId: '20000002', personaId: 'dafeiyu' }),
+        row(chatId, A, '明早再定', { t: Date.now() - 60_000, selfId: '20000002', personaId: 'dafeiyu' }),
+      ],
     ],
   ])
   const hub = {
@@ -448,7 +452,7 @@ test('新会话首轮 prompt 用既有锚点只注入一次交接摘要并 ack',
   })
 
   const prepared = await mem.prepareHandoff(chatId)
-  assert.equal(prepared.ok, true)
+  assert.equal(prepared.ok, true, prepared.message)
   const pending = await mem.pendingHandoff(chatId)
   assert.ok(pending && pending.text)
   assert.ok(hooks.length >= 1)

@@ -39,7 +39,7 @@ function setup(t, { brain, review } = {}) {
       },
     },
 
-    buildTools: () => [{ name: 'local-probe', execute: async () => ({ ok: true }) }],
+    buildTools: () => [{ name: 'aura-tool-local_probe', execute: async () => ({ ok: true }) }],
     hooks: {
       send: async (segments) => {
         sent.push(segments)
@@ -240,7 +240,8 @@ test('前台 → 主动草稿 → 前台保留同一会话和工具列表', asyn
   const [before, draft, after] = fake.turns
   assert.notEqual(draft.sessionId, before.sessionId)
   assert.equal(after.sessionId, before.sessionId)
-  assert.ok(offered[0].length)
+  assert.ok(offered[0].includes('aura-tool-local_probe'))
+  assert.ok(!offered[0].includes('aura-tool-task'))
   assert.deepEqual(offered[1], [])
   assert.deepEqual(offered[2], offered[0])
 })

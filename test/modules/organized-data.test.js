@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   unlinkSync,
+  renameSync,
   readFileSync,
   readdirSync,
   statSync,
@@ -83,7 +84,7 @@ test('旧目录迁移、独立插件写入、并发编辑和备份恢复', async
   const barFile = join(
     root,
     'config/@local/bar',
-    entries.find((e) => e.id === 'bar').uuid + '.json',
+    entries.find((e) => e.id === 'bar').uuid, 'config.json',
   )
   const barTime = statSync(barFile, { bigint: true }).mtimeNs
   const foo = structuredClone(initial)
@@ -145,7 +146,11 @@ test('迁移编码文件名，同名插件和同插件的两个实例独立落�
   assert.equal(new Set(entries.map((e) => e.uuid)).size, 9)
   for (const entry of entries) {
     const pkg = entry.id === 'shangxueink/commands' ? '@aurabot-plugin/commands' : '@' + entry.id
-    assert.ok(existsSync(join(root, 'config', pkg, entry.uuid + '.json')))
+    const parent = join(root, 'config', pkg)
+    const path = join(parent, entry.uuid, 'config.json')
+    assert.ok(existsSync(path))
+    // 模拟从旧目录升级到一半时丢失索引。
+    if (entry.instance) renameSync(path, join(parent, entry.uuid + '.json'))
   }
   assert.ok(!readdirSync(join(root, 'config')).some((n) => n.includes('%2F')))
   unlinkSync(index)
@@ -190,7 +195,7 @@ test('沙盒更名保留配置 UUID，只清理旧的默认账号放行规则', 
     mapping().some((row) => row.id === 'sandbox'),
     false,
   )
-  assert.equal(existsSync(join(root, 'config/@aurabot-plugin/sandbox', uuid + '.json')), false)
+  assert.equal(existsSync(join(root, 'config/@aurabot-plugin/sandbox', uuid, 'config.json')), false)
   assert.deepEqual(readSettings(), cfg)
   const edited = structuredClone(cfg)
   edited.inboundAccess.allBots.push(legacy)
@@ -239,7 +244,7 @@ for (const shell of [false, true]) {
     assert.deepEqual(cfg.chatModels.pendingBots, { [id]: model })
     for (const row of original) {
       assert.equal(mapping().find((r) => r.id === id && r.instance === row.instance)?.uuid, row.uuid)
-      assert.ok(existsSync(join(root, 'config/@aurabot-plugin', id, row.uuid + '.json')))
+      assert.ok(existsSync(join(root, 'config/@aurabot-plugin', id, row.uuid, 'config.json')))
     }
     assert.deepEqual(readSettings(), cfg)
   })

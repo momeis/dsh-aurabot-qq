@@ -5,7 +5,7 @@ import { defineTool, str } from '../../../src/tools/index.ts'
 
 export const name = '主动私聊'
 export const usage =
-  '设置主动私聊的节奏，查看机器人积累的观察和候选话题。当天聊过就跳过寒暄，上次搭话未获回复时会等待对方回应。预约提醒按约定时间发送。'
+  '设置主动私聊的节奏，查看机器人积累的观察和候选话题。预约、周期问候和自主计划到点后，模型根据人格、约定和近期聊天决定是否发送。'
 
 export const version = '1.0.0'
 
@@ -73,7 +73,7 @@ export function apply(ctx, config) {
         defineTool({
           name: 'purpose_plan',
           always: true,
-          description: '主人私聊的单次约定用此工具，不另建定时任务。明早提醒等宽泛约定用 remind，自选复查时间及窗口，成功提醒一次即完成。明确要求监督用 supervise，确认完成或取消才结束，最多再追问两次。指定准确时间才用 alarm。只提到安排可用 follow-up。核对回执再承诺。',
+          description: '主人私聊的约定和周期问候用此工具，勿重复创建定时任务。明早提醒等宽泛约定用 remind，自选复查时间及窗口，成功提醒一次即完成。明确要求监督用 supervise，确认完成或取消才结束，最多再追问两次。主人要求在指定时间一定发消息、问候或提醒时用 alarm，note 写明约定和措辞要求。每天或每周重复的联系用 alarm 并填 repeat，单次省略。自主计划用 greeting（想问候）和 follow-up（想跟进）。到点都会结合人格与近期对话决定是否开口，预约优先履约。核对回执，不能保证一定发出。',
           properties: {
             action: { type: 'string', enum: ['create', 'complete', 'cancel', 'reschedule', 'list'] },
             mode: { type: 'string', enum: ['remind', 'supervise', 'alarm', 'follow-up', 'greeting'] },
@@ -85,19 +85,21 @@ export function apply(ctx, config) {
             expires: str('最迟有效时间，同 at 格式'),
             completeWhen: str('结束依据，勿将仅提及或问候视为完成'),
             finishOn: { type: 'string', enum: ['topic', 'contact', 'exchange'], description: '仅普通念头可选联系或交谈即结束' },
+            repeat: { type: 'string', enum: ['daily', 'weekly'], description: '仅 alarm 可用，按本地时间重复，at 是首次触发时间' },
             careTopic: str('精确预约前可关心的事'),
           },
           required: ['action'],
-          execute: ({ action, mode, id, evidence, at, note, start, expires, completeWhen, finishOn, careTopic }) => {
+          execute: ({ action, mode, id, evidence, at, note, start, expires, completeWhen, finishOn, careTopic, repeat }) => {
             if (!authorized()) return { ok: false, message: '当前主人私聊不可用' }
             if (action === 'list') return [
-              ...engine.reminders().map(r => ({ id: r.id, mode: 'alarm', at: r.atText, note: r.note })),
+              ...engine.reminders().map(r => ({ id: r.id, mode: 'alarm', repeat: r.repeat, at: r.atText, note: r.note })),
               ...engine.intentions().map(r => ({ id: r.id, mode: r.mode || r.purpose, at: r.atText,
                 note: r.note, completeWhen: r.completeWhen, nextAt: r.nextAt, deliveries: r.deliveries })),
             ]
             if (action === 'create') {
               if (typeof note !== 'string' || !note.trim()) return { ok: false, message: '请填写具体事项' }
-              if (mode === 'alarm') return engine.addReminder(at, note, typeof careTopic === 'string' ? careTopic : '')
+              if (mode === 'alarm') return engine.addReminder(at, note, typeof careTopic === 'string' ? careTopic : '', repeat)
+              if (repeat !== undefined) return { ok: false, message: '重复计划请使用 alarm' }
               if (mode !== 'remind' && mode !== 'supervise' && mode !== 'follow-up' && mode !== 'greeting')
                 return { ok: false, message: '请选择计划类型' }
               const commitment = mode === 'remind' || mode === 'supervise' ? mode : undefined
@@ -129,7 +131,7 @@ export function apply(ctx, config) {
     const today = new Date(now).toDateString()
     const records = [
       ...engine.reminders().filter(r => new Date(r.at).toDateString() === today)
-        .map(r => ({ at: r.at, id: r.id, mode: 'alarm', note: r.note })),
+        .map(r => ({ at: r.at, id: r.id, mode: 'alarm', repeat: r.repeat, note: r.note })),
       ...engine.intentions().filter(r => r.mode ? now >= (r.start ?? r.at) : new Date(r.at).toDateString() === today)
         .map(r => ({ at: r.nextAt, id: r.id, mode: r.mode || r.purpose, note: r.note, condition: r.completeWhen })),
     ].sort((a, b) => a.at - b.at).slice(0, 3)

@@ -392,12 +392,12 @@ const groupLog = (gid, who, text, t) => ({
   t,
 })
 
-test('主人私聊群聊摘要：默认关，不会把群聊流水补进私聊', () => {
+test('主人私聊群聊摘要：显式关闭，不会把群聊流水补进私聊', () => {
   logs.clear()
   logs.set(day(new Date()), [groupLog('777', '小明', '今晚开黑打本', Date.now() - 60_000)])
   cfg.owners = [{ platform: 'qq', userId: '10000001' }]
   cfg.memory.sharing = 'off'
-  assert.equal(normalize({}).memory.sharing, 'groups', '本地默认开')
+  assert.equal(normalize({}).memory.sharing, 'owner', '仅主人私聊')
   assert.equal(normalize({}).memory.sharedLines, 24, '本地默认 24 行')
   const hint = mem.recallHint(
     { kind: 'private', userId: '10000001', chatId: 'private:10000001#qq/adapter-onebot' },
@@ -416,6 +416,7 @@ test('主人私聊群聊摘要：开启后只在主人问群相关时补最近�
   cfg.owners = [{ platform: 'qq', userId: '10000001' }]
   cfg.memory.sharing = 'owner'
   cfg.inboundAccess.groups = [{ platform: 'qq', id: '777' }]
+
   cfg.memory.sharedLines = 12
   cfg.memory.sharedGroups = []
   const chat = { kind: 'private', userId: '10000001', chatId: 'private:10000001#qq/adapter-onebot' }
@@ -454,6 +455,7 @@ test('主人私聊群聊摘要：群白名单与每个群条数限制生效', ()
   cfg.owners = [{ platform: 'qq', userId: '10000001' }]
   cfg.memory.sharing = 'owner'
   cfg.inboundAccess.groups = ['777', '888'].map((id) => ({ platform: 'qq', id }))
+
   cfg.memory.sharedLines = 2
   cfg.memory.sharedGroups = ['777']
   const hint = mem.recallHint(

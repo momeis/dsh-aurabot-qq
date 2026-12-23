@@ -28,7 +28,7 @@ export function AdapterRangeCard({ instance, connections, ranges, onChange }) {
         ]} onChange={(mode) => {
           if (mode === 'all' || mode === 'allow' || mode === 'exclude') update({ mode })
         }} />
-        {range.mode !== 'all' && <label>频道 ID（QQ 请填群号，每行一个）
+        {range.mode !== 'all' && <label>频道 ID（每行一个，在目标频道发送 /inspect 查看「频道 ID」）
           <textarea className="ab-input" rows={3} style={{ height: 'auto', width: '100%' }}
             value={text} onChange={e => {
               const value = e.target.value

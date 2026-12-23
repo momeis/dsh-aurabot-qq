@@ -109,14 +109,8 @@ export function createHttp({ ctx, getConfig, log, prefix, getMods }: HttpOptions
     return !sock || isLoopbackAddr(sock)
   }
 
-  const lanOwner = (req) => {
-    const address = getConfig()?.consoleNetwork?.host
-    const local = normAddr(req?.socket?.localAddress)
-    if (!local || address !== '0.0.0.0' || stripHostPort(req.headers?.host) !== local) return false
-    return isHostOwner(ctx, req)
-  }
   const ADMIN_EXEMPT_PREFIXES = [prefix + '/ext/', prefix + '/asset/', prefix + '/open/']
-  const panelBlocked = (req, res, force = false) => {
+  const panelBlocked = (req, res, peer, force = false) => {
     let path = ''
     try {
       path = new URL(req.url, 'http://x').pathname
@@ -125,13 +119,20 @@ export function createHttp({ ctx, getConfig, log, prefix, getMods }: HttpOptions
     }
     if (!path.startsWith(prefix + '/') && path !== prefix) return false
     if (!force && ADMIN_EXEMPT_PREFIXES.some((p) => path.startsWith(p))) return false
-    if (requestIsLocal(req) || lanOwner(req)) return false
+    // DSH 先校验 Host、来源和凭据，再把已认证的 Peer 传给路由。
+    // 只信任宿主传入的身份，不能从转发头、请求对象或地址推断所有者。
+    if (peer !== undefined) {
+      if (isHostOwner(ctx, req)) return false
+      send(res, 403, { ok: false, code: 'PANEL_OWNER', message: '管理面板需要 DSH 所有者身份。' })
+      return true
+    }
+    // 未传入 Peer 的旧宿主仍限制为本机访问。
+    if (requestIsLocal(req)) return false
     log.warn(`管理接口拒绝远端访问：${path}`)
     send(res, 403, {
       ok: false,
-      message: isLoopbackAddr(getConfig()?.consoleNetwork?.host || '127.0.0.1')
-        ? '管理接口只允许本机访问'
-        : '局域网管理需要使用已登录的 DSH 控制台',
+      code: 'PANEL_LOCAL',
+      message: '未收到 DSH 会话身份，管理接口只允许本机访问。',
     })
     return true
   }
@@ -146,19 +147,17 @@ export function createHttp({ ctx, getConfig, log, prefix, getMods }: HttpOptions
     const h = normalizeHost(raw)
     return Boolean(h) && (h === 'localhost' || h.endsWith('.localhost') || isLoopbackAddr(h))
   }
-  const originAllowed = (hostname) => localHost(hostname)
-
   const hostAllowedForAdmin = (hostRaw) => localHost(stripHostPort(hostRaw))
 
-  const adminHostBlocked = (req, res) => {
+  const adminHostBlocked = (req, res, peer) => {
     const hostHeader = String(req.headers?.host || '')
-    if (hostAllowedForAdmin(hostHeader) || lanOwner(req)) return false
+    if (hostAllowedForAdmin(hostHeader) || (peer !== undefined && isHostOwner(ctx, req))) return false
     log.warn(`管理接口拒绝异常 Host：${hostHeader}`)
-    send(res, 403, { ok: false, message: '管理接口只接受本机回环或 localhost' })
+    send(res, 403, { ok: false, code: 'PANEL_LOCAL', message: '未收到 DSH 会话身份，请使用本机 DSH 地址打开面板。' })
     return true
   }
 
-  const csrfBlocked = (req, res) => {
+  const csrfBlocked = (req, res, peer) => {
     const method = String(req.method || 'GET').toUpperCase()
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false
     const site = String(req.headers?.['sec-fetch-site'] || '')
@@ -171,11 +170,15 @@ export function createHttp({ ctx, getConfig, log, prefix, getMods }: HttpOptions
     }
     const origin = String(req.headers?.origin || '').trim()
     if (origin) {
-      let host = ''
+      let allowed = false
       try {
-        host = new URL(origin).hostname
+        const url = new URL(origin)
+        allowed = peer === undefined
+          ? localHost(url.hostname)
+          : ['http:', 'https:'].includes(url.protocol) &&
+            url.host === String(req.headers?.host || '').toLowerCase()
       } catch {}
-      if (!originAllowed(host) && !lanOwner(req)) {
+      if (!allowed) {
         log.warn(`CSRF 拒绝（Origin=${origin}）：${req.method} ${req.url}`)
         send(res, 403, { ok: false, message: '跨站请求被拒绝（Origin 不在同源白名单）' })
         return true
@@ -193,9 +196,9 @@ export function createHttp({ ctx, getConfig, log, prefix, getMods }: HttpOptions
           handler: (req, res, peer) =>
             answer(req, res, () => {
               bindHostPeer(req, peer)
-              if (panelBlocked(req, res)) return undefined
-              if (!opts.skipHostCheck && adminHostBlocked(req, res)) return undefined
-              if (csrfBlocked(req, res)) return undefined
+              if (panelBlocked(req, res, peer)) return undefined
+              if (!opts.skipHostCheck && adminHostBlocked(req, res, peer)) return undefined
+              if (csrfBlocked(req, res, peer)) return undefined
               if (getConfig().enabled === false && !offlineRoutes.has(path)) return disabled()
               return handler(req, res)
             }),
@@ -215,9 +218,9 @@ export function createHttp({ ctx, getConfig, log, prefix, getMods }: HttpOptions
               path = new URL(req.url, 'http://x').pathname
             } catch (error) {}
 
-            if (csrfBlocked(req, res)) return undefined
+            if (csrfBlocked(req, res, peer)) return undefined
             const admin = getMods().routeAccess(path, req.method) === 'panel'
-            if (panelBlocked(req, res, admin) || (admin && adminHostBlocked(req, res)))
+            if (panelBlocked(req, res, peer, admin) || (admin && adminHostBlocked(req, res, peer)))
               return undefined
             if (getConfig().enabled === false) return disabled()
             return getMods().handle(path, req, res)
@@ -233,9 +236,5 @@ export function createHttp({ ctx, getConfig, log, prefix, getMods }: HttpOptions
     query,
     answer,
     route,
-    panelBlocked,
-    adminHostBlocked,
-    csrfBlocked,
-    isLoopbackAddr,
   }
 }

@@ -1,4 +1,5 @@
 import { bindProfile, activeProfile } from '../../../../src/core/service/profile-scope.ts'
+import { privacyScope } from '../../../../src/chat/memory-sharing.ts'
 import { personaScope } from '../../../../src/persona/personas.ts'
 import { stageInput } from './principals.ts'
 import { combineBatch, inputRejected } from '../session/rejection.ts'
@@ -101,7 +102,9 @@ export function createTurnSubmission({
     const onTurnEnd = typeof opts.onTurnEnd === 'function' ? opts.onTurnEnd : null
     checkTurn(chat.chatId, turnToken)
     const cutoff = chat.kind === 'private' ? memoryResetAt(chat.userId) : 0
+    const privacy = privacyScope(getConfig())
     const assertMemoryCurrent = () => {
+      if (privacyScope(getConfig()) !== privacy) throw new Error('共享权限已变化，取消旧轮次')
       if (chat.kind === 'private' && memoryResetAt(chat.userId) !== cutoff)
         throw new Error('私聊记忆已清理，取消旧轮次')
     }
@@ -137,7 +140,8 @@ export function createTurnSubmission({
     )
     sources.userText += '\n' + userText
 
-    const archiveNamespace = store.archiveNamespace?.(botOf?.()?.selfId) || 'account:' + (botOf?.()?.selfId || '')
+    const archiveSelf = botOf?.()?.selfId
+    const archiveNamespace = store.archiveNamespace?.(archiveSelf) || 'account:' + (archiveSelf || '')
     if (switched) historySeeded.add(key)
     const isolated = switched || store.rejection?.(chat.chatId)?.failures >= 3
     const archivePersona = persona || { id: store.pnow?.() || getConfig().persona?.current || '' }
@@ -210,6 +214,7 @@ export function createTurnSubmission({
         ...content,
       ]
     }
+    if (switched) noticesFor.delete(chat.chatId)
     const happened = noticesFor.get(chat.chatId)
     if (happened?.length) {
       content = [
@@ -221,20 +226,21 @@ export function createTurnSubmission({
       ]
     }
     const correction =
-      turnToken && !opts.suppressDelivery && memory.deliveryCorrection?.(chat.chatId)
+      !switched && turnToken && !opts.suppressDelivery && memory.deliveryCorrection?.(chat.chatId)
     if (correction) {
       content = [
         { type: 'text', text: '【有一条回复的实际送达内容与模型原稿不同】\n' + correction.text },
         ...content,
       ]
     }
-    const earlier = !isolated && (saidElsewhere.get(chat.chatId) || (await proactiveFromChatLog(chat.chatId)))
+    const deliveryKey = memory.deliveryKey(chat.chatId, { selfId: archiveSelf, personaId: archivePersona.id })
+    const earlier = !isolated && (saidElsewhere.get(deliveryKey) || (await proactiveFromChatLog(chat.chatId)))
     if (earlier?.length) {
-      saidElsewhere.delete(chat.chatId)
+      saidElsewhere.delete(deliveryKey)
 
       proactiveLogAt.set(
-        chat.chatId,
-        Math.max(proactiveLogAt.get(chat.chatId) || 0, ...earlier.map((x) => Number(x.at) || 0)),
+        deliveryKey,
+        Math.max(proactiveLogAt.get(deliveryKey) || 0, ...earlier.map((x) => Number(x.at) || 0)),
       )
       const lines = earlier.map((x) => `${clockLabel(x.at)} 你：${x.text}`)
       content = [
@@ -340,7 +346,9 @@ export function createTurnSubmission({
       source: { kind: SOURCE_KIND, speaker: { role: requestSource.role, chat: chat.kind } },
     }
 
-    const steer = opts.steer && running.has(chat.chatId) && typeof agent.steer === 'function'
+    // A persona or login change creates a separate agent even in a busy room.
+    const sameAgent = running.get(chat.chatId) === key
+    const steer = opts.steer && sameAgent && typeof agent.steer === 'function'
     if (opts.steerVersion != null && turnToken) {
       checkTurn(chat.chatId, turnToken)
       if (steer) {
@@ -349,14 +357,16 @@ export function createTurnSubmission({
       } else acceptSupplement(turnToken, opts.steerVersion)
     }
 
-    const queuedNextTurn = !steer && running.has(chat.chatId)
+    const queuedNextTurn = !steer && sameAgent
     const batchKey = queuedNextTurn ? 'pendingInputBatch' : 'inputBatch'
     st[batchKey] = combineBatch(steer || queuedNextTurn ? st[batchKey] : undefined, inputBatch)
     if (queuedNextTurn) {
+      st.pendingArchiveSelf = archiveSelf
       st.pendingArchiveNamespace = archiveNamespace
       st.pendingArchivePersona = archivePersona
       st.pendingArchiveContextAt = archiveContextAt
     } else if (!steer || !st.archiveNamespace) {
+      st.archiveSelf = archiveSelf
       st.archiveNamespace = archiveNamespace
       st.archivePersona = archivePersona
       st.archiveContextAt = archiveContextAt

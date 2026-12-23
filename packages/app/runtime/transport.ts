@@ -1,3 +1,5 @@
+import { inboundFromEvent } from '../../../src/core/message/satori/event.ts'
+import type { MessageEvent } from '../../../src/types/core/session.ts'
 import { bindProfile } from '../../../src/core/service/profile-scope.ts'
 import { inRange } from '../../../src/core/bot/adapter-range.ts'
 import { renderComponents } from '../../../src/core/module/context/application.ts'
@@ -72,6 +74,7 @@ interface TransportOptions {
   hasListeners(event: string): boolean
   emitAsync(event: string, data: unknown): Promise<void>
   sendEvents: ReturnType<typeof createSendEvents>
+  onReceive?(bot: BotLike, message: InboundMessage): void
   beforeMessage(bot: BotLike, message: InboundMessage): unknown
   beforeEvent(event: string, payload: unknown, bot: BotLike,
     enqueue: (work: () => Promise<unknown> | void) => void): boolean | void
@@ -90,6 +93,7 @@ export function createTransport({
   hasListeners,
   emitAsync,
   sendEvents,
+  onReceive,
   beforeEvent,
   respond,
 }: TransportOptions) {
@@ -175,7 +179,12 @@ export function createTransport({
     log.warn(`私聊未进入对话 · ${bot.platform}/${bot.id} · ${reason}`)
   }
 
-  async function dispatchInbound(bot: BotLike, message: InboundMessage, fromAdapter = false) {
+  async function dispatchInbound(
+    bot: BotLike,
+    message: InboundMessage,
+    fromAdapter = false,
+    event?: MessageEvent,
+  ) {
     let slot: ReturnType<typeof reserve> | undefined
     try {
       if (!allowed(bot)) return
@@ -206,7 +215,7 @@ export function createTransport({
             commandPrefixes: commandPrefixesOf(cfg),
             middlewareAfterCommand: !!cfg.middlewareAfterCommand,
           }
-          const session = inboundSession(bot, message, pipeline, undefined, 5)
+          const session = inboundSession(bot, message, pipeline, undefined, 5, undefined, event)
           const result = await pipeline.dispatchOwnerCommand(session, async () => {
             await directory.observe(scope, message)
             return allowed(bot) && isCommandOwner(bot, message)
@@ -251,6 +260,8 @@ export function createTransport({
       if (nickname) message = { ...message, userName: nickname }
       if (!authority) return privateNotice(bot, message, '用户权限为 0，请检查身份目录')
       if (beforeMessage(bot, message)) return
+      if (fromAdapter && allowed(bot) && accepts(bot, message.type, message.channelId))
+        onReceive?.(bot, message)
       emit('adapter/message', { ...message, platform: bot.platform, botId: bot.id })
       let reparsed = false
       if (hasListeners('before-parse')) {
@@ -286,8 +297,20 @@ export function createTransport({
       }
       if (!allowed(bot) || !accepts(bot, message.type, message.channelId)) return
       const actor = { type: message.type, channelId: message.channelId, userId: message.userId }
-      const session = inboundSession(bot, message, pipeline, quote, authority, (userId, level) =>
-        directory.authorize(scope, actor, userId, level),
+      const login = bot.selfId
+      const session = inboundSession(
+        bot, message, pipeline, quote, authority,
+        (userId, level) => directory.authorize(scope, actor, userId, level),
+        event,
+        fromAdapter ? () => {
+          const cfg = getConfig()
+          return allowed(bot) && bot.selfId === login && botRegistry.get(scope.botId, scope.platform) === bot &&
+            hasOwner(bot) && accepts(bot, actor.type, actor.channelId) &&
+            listMembership(cfg.inboundAccess ?? defaultInboundAccess, bot, actor) === 'whitelisted' &&
+            directory.authority(scope, actor) === authority &&
+            session.bot === bot && session.userId === actor.userId && session.channelId === actor.channelId &&
+            session.type === actor.type && session.authority === authority
+        } : undefined,
       )
       if (!session.content.trim() && !session.elements.length) return
       slots.set(session, slot)
@@ -334,7 +357,7 @@ export function createTransport({
         timestamp: event.timestamp,
       })
     },
-    onMessage: (bot, message) => dispatchInbound(bot, message, true),
+    onSatori: (bot, event, context) => dispatchInbound(bot, inboundFromEvent(event, context), true, event),
     onEvent(platform, event, payload, bot) {
       try {
         if (!allowed(bot) || !hasOwner(bot)) return

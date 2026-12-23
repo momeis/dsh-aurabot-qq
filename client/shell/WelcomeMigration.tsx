@@ -56,7 +56,7 @@ function options(data, source) {
   return rows
 }
 
-export function WelcomeMigration({ visible, next, refresh }) {
+export function WelcomeMigration({ visible, next, refresh, manual = false }) {
   const dialog = useRef(null)
   const [preview, setPreview] = useState(null)
   const [persona, setPersona] = useState('')
@@ -84,6 +84,7 @@ export function WelcomeMigration({ visible, next, refresh }) {
     get('/panel/v1/preview').then((data) => {
       if (!alive) return
       if (!data.ok) return setError(data.message || '旧数据检测失败')
+      if (manual && !data.detected) return setError('未检测到 V1 数据。请确认原文件在当前 AuraBot 数据目录的 v2 文件夹旁。')
       setPersona((data.memories.find((m) => m.id === data.current) || data.memories[0])?.id || '')
       setBotId(data.bots.length === 1 ? data.bots[0].id : '')
       setPreview(data)
@@ -163,7 +164,7 @@ export function WelcomeMigration({ visible, next, refresh }) {
         ? '选择迁移内容'
         : rolling
           ? '回退到 V1 最新正式版'
-          : '发现 V1 数据'
+          : manual ? '导入 V1 数据' : '发现 V1 数据'
   return (
     <dialog
       ref={dialog}
@@ -244,8 +245,7 @@ export function WelcomeMigration({ visible, next, refresh }) {
         ) : !mode ? (
           <>
             <div className="ab-v1-warning">
-              V2 重写了数据存储和消息发送逻辑。旧人格可能沿用 V1
-              指令，导致回复发不出去。除非有重要数据需要保留，建议全部重置。
+              导入前请停止 V1 实例并备份数据。旧人格可能使用 V1 指令，启用前请检查。
             </div>
             {preview.unreadable && (
               <p role="alert">
@@ -254,7 +254,7 @@ export function WelcomeMigration({ visible, next, refresh }) {
               </p>
             )}
             {choices
-              .filter(([key]) => !preview.unreadable || key !== 'import')
+              .filter(([key]) => (!manual || key !== 'rollback') && (!preview.unreadable || key !== 'import'))
               .map(([key, label, hint]) => (
                 <button
                   type="button"
@@ -399,7 +399,7 @@ export function WelcomeMigration({ visible, next, refresh }) {
             <strong>请重启 DSH，网页刷新无法切换插件版本。</strong>
           ) : (
             <Btn kind="primary" onClick={next}>
-              进入控制台
+              {manual ? '完成' : '进入控制台'}
             </Btn>
           )
         ) : (

@@ -344,6 +344,7 @@ export function ConnectGuide({
         )}
         {step === '4' && (
           <PairNewBot
+            offerImport={onebotQQ}
             instance={created}
             selfId={settings.selfId || ''}
             toast={toast}
@@ -587,7 +588,31 @@ function ConnectionProgress({ instance, enabled }) {
   )
 }
 
-function PairNewBot({ instance, selfId, toast, onBoundChange = undefined }) {
+function FavoriteImport({ row, toast }) {
+  const [state, setState] = useState('ask')
+  async function start() {
+    const query = new URLSearchParams({ platform: row.platform, botId: row.id, selfId: row.selfId })
+    setState('pending')
+    try {
+      const result = await post('/sticker/import-favorites?' + query, { background: true })
+      if (!result.ok) throw Error(result.message || '导入失败')
+      setState('started')
+    } catch (error) {
+      setState('ask')
+      toast(error.message, 'err')
+    }
+  }
+  return <div className="ab-grid">
+    <strong>要从 QQ 导入该账号收藏的表情包吗？</strong>
+    {state === 'ask' ? <div className="ab-flex">
+      <Btn small onClick={start}>导入表情包</Btn>
+      <Btn small onClick={() => setState('skip')}>暂不导入</Btn>
+    </div> : <span role="status">{state === 'pending' ? '正在提交…' :
+      state === 'started' ? '已提交，可在表情包页面查看进度。' : '已跳过，以后可在表情包页面导入。'}</span>}
+  </div>
+}
+
+function PairNewBot({ instance, selfId, toast, offerImport, onBoundChange = undefined }) {
   const { data, error, load } = useAdapters()
   const row = data?.connections.find((bot) => bot.instance === instance)
   useEffect(() => {
@@ -604,6 +629,8 @@ function PairNewBot({ instance, selfId, toast, onBoundChange = undefined }) {
       </p>
     )
   return (
+    <>
+    {offerImport && <FavoriteImport key={row.id + ':' + row.selfId} row={row} toast={toast} />}
     <BindOwner
       key={row.selfId}
       auto
@@ -613,6 +640,7 @@ function PairNewBot({ instance, selfId, toast, onBoundChange = undefined }) {
       reload={load}
       onBoundChange={onBoundChange}
     />
+    </>
   )
 }
 

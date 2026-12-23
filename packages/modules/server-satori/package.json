@@ -1,0 +1,15 @@
+{
+  "name": "@aurabot-plugin/server-satori",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "main": "index.js",
+  "aurabot": {
+    "api": 3,
+    "kind": "service",
+    "inject": ["sandbox-satori"],
+    "displayName": "Satori 服务端",
+    "platforms": ["*"]
+  }
+}

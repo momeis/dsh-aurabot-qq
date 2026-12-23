@@ -101,7 +101,15 @@ export function createUpdateChecker({
         if (!currentCommit) return { ...result, ok: false, message: '无法读取本地提交，请检查 Git 和 v2 源码仓库' }
         const sha = await sourceHead?.(signal)
         if (!validCommit(sha)) throw Error('无效的 v2 分支提交')
-        if (sha === currentCommit) return { ...result, message: '已是 GitHub v2 最新提交' }
+        result.commit = sha
+        if (sha === currentCommit) return { ...result, latest: pkg.version, message: '已是 GitHub v2 最新提交' }
+        try {
+          const manifest = await read('https://raw.githubusercontent.com/' + repo + '/' + sha + '/package.json') as typeof pkg
+          if (manifest.name === pkg.name && VERSION.test(manifest.version)) result.latest = manifest.version
+        } catch (error) {
+          signal?.throwIfAborted()
+          log?.debug('无法读取远端源码版本', String(error))
+        }
         try {
           return await compare(sha, { ...result, commit: sha })
         } catch (error) {
@@ -152,6 +160,8 @@ export function createUpdateChecker({
       }
       const data = await withFallback(signal, () => snapshot(developmentManifest), () => snapshot(legacyManifest))
       const { commit: target, version, installer } = data
+      result.latest = version
+      result.commit = target
       const next = {
         ...result, latest: version, commit: target, size: installer.size, sha256: installer.sha256,
         download: installer.url,

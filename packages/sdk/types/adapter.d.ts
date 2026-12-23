@@ -1,3 +1,5 @@
+import type { AdapterMessageContext, SatoriMessageInput } from '../../../src/types/adapter/satori.ts'
+export type { AdapterMessageContext, SatoriMessageInput } from '../../../src/types/adapter/satori.ts'
 import type { Element, Target } from './platform.js'
 import type { ConnectedBot as Bot, AdapterBot } from './platform.js'
 
@@ -26,6 +28,7 @@ export interface AdapterRuntime {
   readonly signal?: AbortSignal
   platform: string
   log(message: string): void
+  emitSatori(event: SatoriMessageInput, context?: Pick<AdapterMessageContext, 'scope' | 'raw' | 'replyTo'>): void
   emitMessage(message: InboundMessage): void
   statusChanged?(reason?: string): void
   emitEvent?(event: string, payload: unknown): void

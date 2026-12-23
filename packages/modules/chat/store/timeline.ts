@@ -46,7 +46,11 @@ export function createTimeline({
     openEvidenceStore(db, dataDir('conversation-context'), () => [
       ...personaDataRoots(getConfig()).map(({ id }) => id),
       ...listPersonas().map(({ id }) => id),
-    ]),
+    ], (namespace) => {
+      const identity = logIdentity?.()
+      if (identity?.selfId && identity.personaId && store.archiveNamespace?.(identity.selfId) === namespace)
+        return { selfId: identity.selfId, personaId: identity.personaId }
+    }),
   )
   let closed = false
 

@@ -1,3 +1,6 @@
+.ab-pm-glimpses { margin-block: 16px; }
+.ab-pm-glimpses > div { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 10px; align-items: baseline; margin-top: 10px; overflow-wrap: anywhere; }
+.ab-pm-glimpses small { opacity: .7; }
 .ab-memory-tabs {
   margin-block-end: 12px;
 }

@@ -93,8 +93,15 @@ const panelGet = (p, opts) => {
   const timer = setTimeout(() => ctl.abort(), timeout)
   return fetch(API + p, { cache: 'no-store', signal: ctl.signal })
     .then(async (r) => {
-      if (r.status === 401 || r.status === 403)
-        return done({ ok: false, code: 'AUTH', message: '权限受限，当前身份没有打开面板的权限' })
+      if (r.status === 401 || r.status === 403) {
+        const body = await r.json().catch(() => null)
+        const reason = ['PANEL_LOCAL', 'PANEL_OWNER'].includes(body?.code)
+          ? body.message
+          : r.status === 401
+            ? 'DSH 会话未通过认证，请重新打开 DSH 控制台后重试。'
+            : '请求被拒绝，请检查 DSH 会话、访问地址和代理设置。'
+        return done({ ok: false, code: 'AUTH', message: API + p + ' 返回 HTTP ' + r.status + '。' + reason })
+      }
       if (r.status === 404)
         return done({
           ok: false,

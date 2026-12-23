@@ -96,6 +96,7 @@ export function registerV1Migration({
   }
 
   http.route('/panel/v1/preview', async (req) => {
+    if (ctx && !owner(req)) throw Error('请使用 DSH 所有者会话查看旧数据')
     const {
       cards,
       memories,
@@ -197,7 +198,9 @@ export function registerV1Migration({
       !/^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type'] || '')
     )
       return http.send(res, 405, { ok: false, message: '请使用 POST JSON' })
+    if (ctx && !owner(req)) throw Error('请使用 DSH 所有者会话处理旧数据')
     const body = await http.readBody(req)
+    if (dataBusy()) throw Error('请先完成或取消数据重置或历史回滚。')
     if (body?.confirm !== true || running || versionBusy())
       throw Error('请确认迁移，或等待本次迁移结束')
     running = true
@@ -216,7 +219,6 @@ export function registerV1Migration({
         additions,
         ownerQQ,
       } = await scan()
-      if (ctx && !owner(req)) throw Error('请使用 DSH 所有者会话处理旧数据')
       const importing = body.action === 'import' || body.action === undefined
       if (!matchesRevision(body.revision, revision, importing))
         throw Error(

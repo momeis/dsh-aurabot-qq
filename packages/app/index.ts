@@ -1,3 +1,4 @@
+import { processClock } from '../../src/core/support/time/time-zone.ts'
 import { lifecycle } from './runtime/lifecycle.ts'
 import { registerBehavior } from './panel/system/behavior.ts'
 import { migrateSessionTitles } from '../modules/chat/session/ownership.ts'
@@ -10,6 +11,7 @@ import { createPluginJournal } from './runtime/journal.ts'
 import { createOutboundRuntime } from './runtime/outbound.ts'
 import { createMessageCounts } from './runtime/message-counts.ts'
 import { createTransport } from './runtime/transport.ts'
+import { createMessageFeed, registerMessageFeed } from './runtime/message-feed.ts'
 import { createChatGateway } from './runtime/chat-gateway.ts'
 import { registerUpdateRoutes } from './panel/system/update.ts'
 import { registerDiagnostics } from './panel/platform/diagnostics.ts'
@@ -69,7 +71,7 @@ import { createLocal } from '../../src/local/index.ts'
 
 import { createSendEvents } from '../../src/core/bot/send-events.ts'
 import { roomOf } from '../../src/core/bot/room.ts'
-import { childGuard, toolDenial } from '../modules/chat/subagent/policy.ts'
+import { childGuard, hostProgram, toolDenial } from '../modules/chat/subagent/policy.ts'
 import { listHostModels } from '../../src/core/llm/catalog.ts'
 import { credentialFailure, resetModelAvailability } from '../../src/core/llm/availability.ts'
 import { defaultModel, type AskModelOptions } from '../../src/core/llm/index.ts'
@@ -192,6 +194,12 @@ function startAuraBot(ctx) {
     log.error('恢复备份失败：', error.message)
   }
   let cfg = loadConfig()
+  const serverTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const setTimeZone = processClock()
+  ctx.effect(() => {
+    setTimeZone(cfg.timeZone)
+    return () => setTimeZone('')
+  })
   const migratedSessions = migrateBilibiliSessions(cfg)
   if (migratedSessions !== cfg) cfg = commitConfig(migratedSessions, cfg)
   debugSwitch.on = Boolean(cfg.debug)
@@ -246,6 +254,7 @@ function startAuraBot(ctx) {
     registerSecret(cfg.imageGen.apiKey)
     for (const e of cfg.imageGen.fallbacks || []) registerSecret(e.apiKey)
     registerSecret(cfg.bridge.token)
+    registerSecret(cfg.ext?.['server-satori']?.token)
     registerSecret(cfg.backup?.remote?.token)
     registerSecret(cfg.backup?.remote?.webdav?.password)
   }
@@ -254,6 +263,8 @@ function startAuraBot(ctx) {
     const before = cfg
 
     cfg = commitConfig(migrateBilibiliSessions(next), before)
+    setTimeZone(cfg.timeZone)
+    if (before.timeZone !== cfg.timeZone) mods?.rescheduleCron()
     hub?.recheckTasks?.()
     debugSwitch.on = Boolean(cfg.debug)
     secrets()
@@ -365,9 +376,12 @@ function startAuraBot(ctx) {
   })
 
   const messageCounts = createMessageCounts(dataDir(), logger.child('stats'))
+  const messageFeed = createMessageFeed(() => getConfig().local.ffmpegPath)
+  onRunning(() => messageFeed.clear, '实时消息')
   const sendEvents = createSendEvents(
     (name, data) => mods?.claim(name, data) ?? Promise.resolve(false),
     async (name, data) => {
+      messageFeed.sent(data)
       try {
         await recordSent(data)
       } catch (error) {
@@ -418,6 +432,7 @@ function startAuraBot(ctx) {
       hasListeners: (event) => mods?.hasListeners(event) ?? false,
       emitAsync: (event, data) => mods?.emitAsync(event, data) ?? Promise.resolve(),
       sendEvents,
+      onReceive: messageFeed.receive,
       beforeMessage: (bot, message) => {
         if (message.userId !== bot.selfId) messageCounts.stats.bump('received')
         return gateway.beforeMessage(bot, message)
@@ -570,16 +585,19 @@ function startAuraBot(ctx) {
     ctx.on(
       'llm/stream',
       sessionStreamProxy(
-        (id) => hub.chatOfSession(id),
+        (id) => childGuard(id)?.chatId || hub.chatOfSession(id),
         (id) => ctx.sessions?.get(id)?.header?.parentSession,
         contextUsage.observe,
         (provider, error) => credentialFailure(ctx, provider, error),
         request => ctx.llm.stream(request),
         contextUsage.remember,
+        // DSH can add program tools directly to the agent, outside inherited restrictions.
+        (id, name) => childGuard(id)?.visible?.(name) ?? (!hostProgram(name) || !hub.checkChatTool?.(id, name)),
       ),
     ),
   )
   const http = createHttp({ ctx, getConfig, log, prefix: PREFIX, getMods: () => mods })
+  registerMessageFeed(http, ctx, messageFeed, (id, platform) => botRegistry.get(id, platform))
   const {
     send,
     readBody,
@@ -587,10 +605,6 @@ function startAuraBot(ctx) {
     query,
     answer,
     route,
-    panelBlocked,
-    adminHostBlocked,
-    csrfBlocked,
-    isLoopbackAddr,
   } = http
   const { outbound, wirePolicySources, deliverModule } = createOutboundRuntime({
     getConfig,
@@ -747,6 +761,7 @@ function startAuraBot(ctx) {
     list: () => connectionRows(Boolean(cfg.enabled), configuredConnections()),
   })
   registerBootstrap({
+    ctx,
     getConfig,
     connections: configuredConnections,
     mods,
@@ -807,6 +822,11 @@ function startAuraBot(ctx) {
       } catch (error) {}
     }
   }, 'aurabot: QQ 审批')
+  // DSH captures the first step's tool list before agent/pre-step.
+  onRunning(() => ctx.on('agent/created', ({ agent }) => {
+    const sid = agent.session?.id ?? agent.id
+    if (sid) childGuard(sid)?.prepare(agent)
+  }), 'aurabot: 初始化委派工具')
   onRunning(() => ctx.on('agent/pre-step', ({ agent }, next) => {
     const sid = agent.session?.id ?? agent.id
     const child = childGuard(sid)
@@ -1066,6 +1086,7 @@ function startAuraBot(ctx) {
     return {
       ok: true,
       version: VERSION,
+      serverTimeZone,
       sourceCheckout: process.env.AURABOT_DEV === '1',
       startedAt: STARTED_AT,
       apiVersion: API_VERSION,

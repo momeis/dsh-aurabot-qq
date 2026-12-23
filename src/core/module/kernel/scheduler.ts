@@ -76,6 +76,7 @@ type Row = {
 }
 export function createScheduler(limit = 8) {
   const rows = new Map<number, Row>()
+  const calendar = new Map<number, () => void>()
   let sequence = 0,
     running = 0
   const waiting = new Set<() => void>()
@@ -98,7 +99,7 @@ export function createScheduler(limit = 8) {
       next: (now: number) => number,
       fn: ScheduledWork,
       options: ScheduleOptions = {},
-      once = false,
+      kind: 'interval' | 'cron' | 'once' = 'interval',
     ) {
       if (!name.trim() || typeof fn !== 'function') throw Error('请填写任务名称和回调')
       const timeout = options.timeoutMs === undefined ? 0 : intervalMs(options.timeoutMs)
@@ -121,6 +122,7 @@ export function createScheduler(limit = 8) {
       rows.set(row.id, row)
       const off = track(() => {
         rows.delete(row.id)
+        calendar.delete(row.id)
         waiting.delete(start)
         clearTimeout(timer)
         clearTimeout(deadline)
@@ -173,7 +175,7 @@ export function createScheduler(limit = 8) {
             clearTimeout(deadline)
             controller = undefined
             if (!independent) running--
-            if (once) off()
+            if (kind === 'once') off()
             else if (rows.has(row.id)) {
               row.next = next(Date.now())
               row.state = '等待'
@@ -181,6 +183,14 @@ export function createScheduler(limit = 8) {
             }
             pump()
           })
+      }
+      if (kind === 'cron') {
+        calendar.set(row.id, () => {
+          if (row.state !== '等待') return
+          row.next = next(Date.now())
+          clearTimeout(timer)
+          arm()
+        })
       }
       arm()
       return off
@@ -191,17 +201,20 @@ export function createScheduler(limit = 8) {
         return schedule(name, ms + 'ms', (now) => now + ms, fn, options)
       },
       cron(name, expression, fn, options) {
-        return schedule(name, expression, cronNext(expression), fn, options)
+        return schedule(name, expression, cronNext(expression), fn, options, 'cron')
       },
       at(name, when, fn, options) {
         const at = +when
         if (!Number.isFinite(+new Date(at))) throw Error('无效的执行时间')
-        return schedule(name, '单次', () => at, fn, options, true)
+        return schedule(name, '单次', () => at, fn, options, 'once')
       },
     }
   }
   return {
     bind,
+    rescheduleCron() {
+      for (const update of calendar.values()) update()
+    },
     list: () => Array.from(rows.values(), (row) => ({ ...row })).sort((a, b) => a.next - b.next),
   }
 }

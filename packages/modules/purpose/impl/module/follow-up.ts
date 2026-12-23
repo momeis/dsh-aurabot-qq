@@ -132,6 +132,22 @@ export function greetedToday(
   )
 }
 
+export function contactHint(lines: SocialLine[], now: number, lastInbound = 0, interval = 40 * 60_000, lastSent = 0) {
+  const latest = (role: string, at: number) => lines.reduce((time, line) =>
+    line.role === role && line.at && line.at <= now ? Math.max(time, line.at) : time, at)
+  const user = latest('user', lastInbound)
+  const assistant = latest('assistant', lastSent)
+  const elapsed = now - Math.max(user, assistant)
+  const hints = []
+  if (elapsed >= 0 && elapsed < interval) {
+    const minutes = Math.floor(elapsed / 60_000)
+    hints.push((minutes ? minutes + ' 分钟前' : '刚刚') + '已经聊过，建议本次不要再次主动打扰。')
+  } else if (greetedToday(lines, now, now, user)) hints.push('今天已经联系过，建议避免重复寒暄。')
+  if (assistant > user) hints.push('上一条消息还没有收到回复，避免连续催促。')
+  if (hints.length) hints.push('以上只是建议，请结合人格、约定和最新对话自行决定是否开口。')
+  return hints.join('')
+}
+
 export function pendingSocialText(
   lines: SocialLine[],
   text: string,
@@ -139,7 +155,9 @@ export function pendingSocialText(
   now = Date.now(),
   lastInbound = 0,
 ) {
-  const remaining = greetedToday(lines, now, now, lastInbound) ? withoutGreeting(text) : text
+  const remaining = greetedToday(lines, now, now, lastInbound)
+    ? withoutGreeting(text)
+    : text
   if (!remaining) return ''
   const status = followUpStatus(lines, remaining, origin, now)
   if (status === 'declined' || (origin && (status === 'answered' || status === 'asked'))) return ''

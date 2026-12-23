@@ -18,7 +18,7 @@ test('ModuleRow 删除按钮覆盖社区模块与本地模块', () => {
   assert.ok(row.includes("'/modules/community/remove'"), '社区模块走现有卸载接口')
   assert.ok(row.includes("'/modules/remove'"), '本地模块走新增删除接口')
   assert.ok(row.includes('&& m.community ?'), '社区模块按钮条件')
-  assert.ok(row.includes('&& !m.community ?'), '本地模块按钮条件')
+  assert.match(row, /&&\s*!m\.community\s*&&\s*!m\.localDevelopment\s*\?/, '本地删除按钮排除社区模块和开发目录源码')
   assert.ok(row.includes("m.builtin ? '删除副本' : '删除'"), '内置副本与自写模块的按钮文案')
   assert.ok(row.includes('const purge = await confirmRemoval('), '删除前确认是否清数据和设置')
 })

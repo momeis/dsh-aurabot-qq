@@ -55,7 +55,7 @@ import { mediaLibrary } from './media/library.ts'
 import { createTasks } from './subagent/tasks.ts'
 import { actors, currentInput, participants } from './turn/principals.ts'
 import { permitsTool } from '../../../src/core/config/permissions.ts'
-import { access, mainTool } from './subagent/policy.ts'
+import { access, directHost, mainTool } from './subagent/policy.ts'
 import { createOutboundGuard } from './delivery/guard.ts'
 import { createDirectory } from './directory.ts'
 import { createReact } from './media/react.ts'
@@ -371,6 +371,14 @@ export function createHub({
           return turnState.get(sessionKey(where.sessionId))?.messageId || ''
         },
         sourceMessage,
+        taskSource() {
+          const state = turnState.get(sessionKey(where.sessionId))
+          if (!state?.taskSourceId || state.turnToken?.revoked?.size) return
+          return sourceMessage(state.taskSourceId)
+        },
+        get privateOwner() {
+          return target?.type === 'private' && this.userId === target.id && isOwnerRoom(getConfig(), chat.chatId)
+        },
         get platformTurn() {
           const state = turnState.get(sessionKey(where.sessionId))
           return Boolean(state?.turnToken && !state.directOwner && !state.system)
@@ -415,7 +423,7 @@ export function createHub({
     if (room.startsWith('system:')) return
     const state = turnState.get(key)
     const session = turnContext({sessionId, chat: {chatId: room}}).session
-    if (!mainTool(name, session)) return '请使用 aura-tool-task 委派给独立子会话。'
+    const cfg = getConfig()
     const token = state?.turnToken
     if (token?.blocked || token?.superseded || token?.toolsBlocked) return '本轮请求已结束。'
     if (token?.review) {
@@ -424,11 +432,12 @@ export function createHub({
         ? undefined : '只能验收本轮获准的任务。'
     }
     if (!currentInput(state)) return '本轮没有可核验的请求者，只能回复。'
-    const tool = name.slice('aura-tool-'.length)
+    if (!mainTool(name, session, directHost(cfg, room, session)))
+      return '本轮未开放此工具，请核对请求者、会话权限和当前工具列表。'
+    const tool = name.startsWith('aura-tool-') ? name.slice('aura-tool-'.length) : name
     const ranks = session.participantRanks
     if (state.directOwner) ranks.push(5)
     const requester = tool === 'draw_image' ? session.drawingAuthority : undefined
-    const cfg = getConfig()
     const allowed = requester != null ? permitsTool(cfg, requester, tool) :
       ranks.length && ranks.every(rank => permitsTool(cfg, rank, tool))
     if (!cfg.enabled || !allowed) return '本轮请求者没有此操作权限或权限已变更。'
@@ -438,10 +447,12 @@ export function createHub({
     sessionFor: (sessionId, chat) => turnContext({ sessionId, chat }).session,
     canDelegate(sid, chat) {
       const state = turnState.get(sid)
-      if (!currentInput(state) || !turnSendersAllOwner(sid) || !state.turnToken ||
+      if (!currentInput(state) || !state.turnToken ||
           state.turnToken.review || turnGuard.busyTurns.get(chat.chatId) !== state.turnToken) return false
       const ids = participants(state)
-      return ids.length === 1 && access(getConfig(), chat.chatId, ids[0], 5) === 'host'
+      const session = turnContext({ sessionId: sid, chat }).session
+      return ids.length === 1 && directHost(getConfig(), chat.chatId, session) &&
+        access(getConfig(), chat.chatId, ids[0], session.authority) === 'host'
     },
     log,
     getConfig,
@@ -459,7 +470,10 @@ export function createHub({
       const context = turnContext(where)
       const build = () => buildTools?.(context, turn ? {
         turn, current, refresh: () => refreshChatTools(sid),
-        allowTool: where.chat.kind !== 'system' ? name => mainTool(name, context.session) : undefined,
+        allowTool: where.chat.kind !== 'system' ? name => {
+          const cfg = getConfig()
+          return mainTool(name, context.session, directHost(cfg, where.chat.chatId, context.session))
+        } : undefined,
       } : undefined) || []
       if (where.chat.kind !== 'system') {
         const resolveActor = (forTask = false) => {
@@ -482,17 +496,20 @@ export function createHub({
           const user = context.session.userId
           if (!user) return unavailable('本轮无法确认唯一发起人，请由一位用户单独发送任务要求。')
           const source = context.sourceMessage(context.session.messageId) ||
-            (forTask && context.sourceMessage(turnState.get(sid)?.taskSourceId))
+            (forTask && context.session.taskSource())
           if (!source || source.userId !== user) return unavailable('本轮缺少可核验的文字指令，请发起人用文字单独说明任务。')
           const rank = Math.min(context.session.authority, source.authority)
           if (rank < 1) return unavailable('无法核实发起人的权限等级。')
           return { room, sid, parent, user, rank, token }
         }
+        if (turnState.get(sid)?.turnToken?.review)
+          return [tasks.tool(() => resolveActor(true))]
         const { collaborate, inquire } = tasks.coordination.tools(resolveActor)
         // Let the built-in chat plugin register optional tools in the normal folded
         // catalog. Keep the original task tool resident for isolated review turns.
         Object.assign(context, { chatUtilities: [collaborate, inquire, library.tool(resolveActor)] })
-        return [...build(), tasks.tool(() => resolveActor(true))]
+        const task = tasks.tool(() => resolveActor(true))
+        return task.taskMode() ? [...build(), task] : build()
       }
       return build()
     },
@@ -575,6 +592,7 @@ export function createHub({
     groupSaid,
     scenes,
     saidElsewhere,
+    deliveryKey: chatLog.deliveryKey,
     askModel,
     outputScope,
     outputSources,
@@ -820,6 +838,7 @@ export function createHub({
       noticesFor,
       saidElsewhere,
       proactiveFromChatLog,
+      deliveryKey: chatLog.deliveryKey,
       deliveryCorrection: chatLog.deliveryCorrection,
       proactiveLogAt,
       outputSources,
@@ -876,7 +895,6 @@ export function createHub({
     sendChain,
     isCreating,
     noticesFor,
-    saidElsewhere,
     currentMedia,
     scenes,
     groupBuf,
@@ -918,7 +936,7 @@ export function createHub({
       const rows = chatLogDays()
         .slice(-2)
         .flatMap((day) => chatLogOf(day))
-        .filter((row) => row.chatId === id && !row.forgottenAt && row.text)
+        .filter((row) => row.chatId === id && row.selfId === botOf()?.selfId && row.personaId === pnow() && !row.forgottenAt && row.text)
       if (revisit) return revisitHistory(rows, revisit, botOf()?.selfId, pnow())
       return rows
         .slice(-10)
@@ -962,7 +980,6 @@ export function createHub({
     refreshQueuedTools: refreshChatTools,
     closeGroupGate: (key) => applyGroupGate(key, false),
     isDisposed,
-    selfId: () => activity.selfId,
     sessionToChat,
     store,
     findSession,
@@ -1226,7 +1243,7 @@ export function createHub({
     },
     lastPrivateAt: (qq) => activity.lastPrivateAt.get(String(qq)) || 0,
 
-    saidElsewhereOf: (chatId) => (saidElsewhere.get(String(chatId)) || []).map((x) => x.text),
+    saidElsewhereOf: (chatId) => (saidElsewhere.get(chatLog.deliveryKey(String(chatId))) || []).map((x) => x.text),
 
     proactiveHistoryOf: (chatId) => proactiveFromChatLog(String(chatId)).map((x) => x.text),
     get lastBotToOwner() {

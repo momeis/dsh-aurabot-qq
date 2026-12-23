@@ -1011,6 +1011,8 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
     <div className="ab-persona">
       <style>{styles}</style>
       <div className="ab-plist">
+        <button type="button" className="ab-btn primary" aria-pressed={showBindings}
+          onClick={() => setShowBindings(true)}>配置机器人实例的人格卡</button>
         <label className="ab-label">
           <b>默认人格</b>
           <Select
@@ -1022,14 +1024,6 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
             onChange={chooseDefault}
           />
         </label>
-        <button
-          type="button"
-          className={cx('ab-pitem', showBindings && 'on')}
-          aria-pressed={showBindings}
-          onClick={() => setShowBindings(true)}
-        >
-          配置机器人实例的人格卡
-        </button>
         {list.map((p) => (
           <button
             key={p.id}
@@ -1114,29 +1108,6 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
         <Card
           title="编辑人格"
           desc="当前日期、时间、时区和星期由每轮消息提供。正文里的时间变量只引用本轮信息，保持人格提示词稳定。编辑后请保存，离开页面会保留草稿。"
-          right={
-            <div className="ab-flex">
-              {!edit.isNew && edit.id !== current ? (
-                <Btn
-                  small
-                  kind="danger"
-                  onClick={async () => {
-                    if (!(await confirmAction('确认删除这个人格？机器人的记忆和会话记录都会保留。'))) return
-                    const r = await post('/persona/delete', { id: edit.id })
-                    if (r.ok) {
-                      try {
-                        localStorage.removeItem(personaDraftKey(edit.id))
-                      } catch (e) {}
-                      setList(r.list)
-                      setSel(current)
-                    } else toast(r.message)
-                  }}
-                >
-                  删除
-                </Btn>
-              ) : null}
-            </div>
-          }
         >
           {importError ? (
             <div className="ab-note warn ab-persona-import-msg" role="alert">
@@ -1366,6 +1337,20 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
               </span>
             ) : null}
             <div className="ab-spacer" />
+            {!edit.isNew && <Btn kind="danger" disabled={saving || switching} onClick={async () => {
+              const next = list.find(p => p.id !== edit.id)
+              if (!next) return toast('至少保留一个人格', 'err')
+              const successor = edit.id === current ? next.id : undefined
+              const note = successor ? '将改用「' + personaLabel(next) + '」作为默认人格。' : ''
+              if (!(await confirmAction('确认删除这个人格？' + note + '记忆和会话记录都会保留。'))) return
+              const r = await post('/persona/delete', { id: edit.id, successor })
+              if (!r.ok) return toast(r.message, 'err')
+              try { localStorage.removeItem(personaDraftKey(edit.id)) } catch {}
+              setList(r.list)
+              setCurrent(r.current)
+              setSel(r.current)
+              await refreshConfig()
+            }}>删除人格</Btn>}
             <Btn
               kind="primary"
               disabled={!dirty || !!waiting || saving || idConflict || idInvalid}

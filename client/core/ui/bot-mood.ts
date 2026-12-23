@@ -1,4 +1,3 @@
-import { sandboxAdapterId } from '../../../src/core/bot/sandbox.ts'
 import { boundPersona } from '../../../src/persona/bindings.ts'
 import {
   accountName,
@@ -130,9 +129,7 @@ export function buildBotMoodRows(st: any, draft?: any, fetchedBots?: any[] | nul
   const personas: Array<{ id: string; name?: string }> = Array.isArray(st?.personas)
     ? st.personas
     : []
-  const connections: any[] = (Array.isArray(st?.connections) ? st.connections : []).filter(
-    (row) => row && row.instanceId !== sandboxAdapterId && row.platform !== 'sandbox',
-  )
+  const connections: any[] = (Array.isArray(st?.connections) ? st.connections : []).filter(Boolean)
   const moodMap = new Map<string, any>()
   for (const item of Array.isArray(st?.moodBots) ? st.moodBots : []) {
     if (!item?.platform || !item?.botId) continue
@@ -154,11 +151,11 @@ export function buildBotMoodRows(st: any, draft?: any, fetchedBots?: any[] | nul
     ordered.set(key, { platform, botId, conn, moodRaw: moodMap.get(key) })
   }
   for (const [key, item] of moodMap.entries()) {
-    if (ordered.has(key) || item.platform === 'sandbox' || item.botId === sandboxAdapterId) continue
+    if (ordered.has(key)) continue
     ordered.set(key, { platform: item.platform, botId: item.botId, moodRaw: item })
   }
   for (const opt of scopeOptions) {
-    if (!opt.platform || !opt.botId || opt.platform === 'sandbox' || opt.botId === sandboxAdapterId)
+    if (!opt.platform || !opt.botId)
       continue
     const key = botMoodKey(opt.platform, opt.botId)
     if (ordered.has(key)) continue

@@ -1,3 +1,4 @@
+import { emitAdapterMessage } from '../../../../src/core/message/satori/event.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Schema } from '../../../../src/core/config/shape/schema.ts'
 import { h } from '../../../../src/core/message/element/element.ts'
@@ -306,7 +307,7 @@ export async function apply(ctx: PluginContext, cfg) {
                   const { elements } = message
                   bot.dm.set(partner + '/' + key, message)
                   if (bot.dm.size > cfg.maxCacheSize) bot.dm.delete(bot.dm.keys().next().value!)
-                  runtime.emitMessage({
+                  emitAdapterMessage(runtime, {
                     type: 'private',
                     channelId: String(s.talker_id),
                     userId: String(m.sender_uid),

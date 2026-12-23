@@ -7,27 +7,35 @@
 <link rel="stylesheet" href="/chat.css">
 </head>
 <body>
-<div class="im-shell">
-  <aside class="im-sidebar" aria-label="会话列表">
-    <div class="im-sidebar-head">
-      <strong>聊天沙盒</strong>
-      <span class="im-sidebar-sub" id="member-count">会话列表</span>
-    </div>
-    <div id="conversations" class="im-conv-list" role="listbox" aria-label="对话列表"></div>
-  </aside>
-  <section class="im-room">
-    <header>
-      <div class="channel">
-        <strong id="room-title">沙盒群聊</strong>
-        <span class="hint" id="status" role="status">正在连接</span>
-      </div>
-      <span class="grow"></span>
-      <button type="button" id="add-user">＋ 添加用户</button>
-    </header>
+  <section class="ab-feed">
+    <div class="friend-view" data-chat="true">
+      <aside class="friend-list">
+        <header><strong>消息列表</strong><button id="add-user" type="button">＋ 添加用户</button></header>
+        <input id="filter" type="search" placeholder="搜索消息或发送者" aria-label="搜索消息或发送者">
+        <div class="robot-accordion-list">
+          <div class="robot-accordion expanded">
+            <button class="robot-accordion-header" aria-expanded="true" aria-controls="conversations">
+              <span class="feed-avatar" aria-hidden="true">沙</span>
+              <span class="feed-title"><strong id="bot-name">聊天沙盒</strong><small id="bot-id">Sandbox</small></span>
+              <span class="feed-chevron" aria-hidden="true"></span>
+            </button>
+            <div id="conversations" class="robot-accordion-content" aria-label="沙盒会话"></div>
+          </div>
+        </div>
+        <footer>模拟平台用户</footer>
+      </aside>
+      <section class="chat-pan">
+        <header>
+          <button type="button" class="feed-back" aria-label="返回消息列表">‹</button>
+          <span class="feed-avatar" id="room-avatar" aria-hidden="true"></span>
+          <span class="feed-title"><strong id="room-name"></strong><small id="room-info"></small></span>
+          <span class="hint" id="status" role="status">正在连接</span>
+        </header>
     <div id="group-speakers" class="im-speakers" hidden aria-label="群成员与当前发言人"></div>
     <main>
       <button id="earlier" type="button" hidden>加载更早的消息</button>
-      <div id="log" role="log" aria-label="消息"></div>
+      <div class="feed-history" id="log" role="log" aria-label="消息"></div>
+      <button id="latest" type="button" hidden>返回最新消息</button>
       <div id="attachments" aria-live="polite"></div>
       <button type="button" id="mention" hidden></button>
       <div id="suggestions" aria-label="可用指令" hidden></div>
@@ -44,8 +52,9 @@
         <button type="submit" title="发送" aria-label="发送">发送</button>
       </form>
     </main>
+      </section>
+    </div>
   </section>
-</div>
 <script src="/markdown-it.js"></script>
 <script type="module" src="/chat.js"></script>
 </body>

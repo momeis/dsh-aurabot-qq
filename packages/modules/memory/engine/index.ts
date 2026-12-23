@@ -1,3 +1,5 @@
+import { canUpdateChat, forgetGlimpses, groupNews, recentGlimpses } from './chat-impression.ts'
+import { parseGlimpse } from '../../../../src/chat/reply/format/glimpse.ts'
 import { isSecretMemory } from '../../../../src/core/store/memory-visibility.ts'
 import { isChatId } from '../../../../src/core/bot/id.ts'
 import type { Impressions } from '../../../../src/core/store/migrations/v1-impressions.ts'
@@ -115,6 +117,10 @@ export function createMemoryStore({
   let transaction = null
   const load = (): MemoryState => (transaction ? structuredClone(transaction) : storage.load())
   const save = (s: MemoryState) => {
+    for (const id of Object.keys(s.chats || {})) {
+      const c = s.chats[id]
+      if (c.glimpses) c.glimpses = recentGlimpses(c)
+    }
     cleanRelated(s.items)
 
     s.assoc = cleanAssocMap(s.assoc, s.items)
@@ -129,6 +135,11 @@ export function createMemoryStore({
   }
   let closed = false
   let forgetVersion = 0
+  const forgottenAt = new Map<string, number>()
+  function bumpForgetVersion(user: string) {
+    forgetVersion++
+    forgottenAt.set(String(user), Date.now())
+  }
   const currentForgetVersion = () => forgetVersion
   const { shortTermFresh, shortTermOf } = createShortTerm({ getConfig, load, remembers })
 
@@ -294,7 +305,30 @@ export function createMemoryStore({
   const rememberedRelation = (r, state = load()) =>
     relationPeople(r, state).every((qq) => remembers(qq, state))
 
+  function recordGlimpse(chatId: string, raw: string, speakers: string[], contextAt?: number) {
+    if (closed || getConfig().memory?.enabled === false) return false
+    if (contextAt != null && speakers?.some(id => (forgottenAt.get(id) ?? -1) >= contextAt)) return false
+    const item = parseGlimpse(raw)
+    if (!item || !speakers?.length) return false
+    const state = load()
+    const chat = state.chats?.[chatId] || {}
+    if (!canUpdateChat(getConfig().memory, chat, chatId) ||
+        speakers.some(id => !id || !remembers(id, state))) return false
+    const at = Date.now()
+    const previous = recentGlimpses(chat, at)
+    if (previous.some(g => g.text === item.text)) return false
+    // Cap noisy taggers without delaying a new social interaction behind a topic.
+    if (previous.some(g => g.kind === item.kind && at - g.at < 60_000)) return false
+    state.chats ||= {}
+    state.chats[chatId] = { ...chat, updatedAt: at,
+      glimpses: [{ ...item, at, speakers }, ...previous].slice(0, 5) }
+    state.rev = (state.rev || 0) + 1
+    save(state)
+    return true
+  }
+
   function clearShortTerms(state, id) {
+    forgetGlimpses(state, id)
     for (const room of Object.keys(state.shortTerm || {}))
       if (sameRoomKind(room, 'private', id)) delete state.shortTerm[room]
   }
@@ -303,7 +337,7 @@ export function createMemoryStore({
     id,
     { keepNoMemory = false, reset = false }: ClearPersonMemoryOptions = {},
   ) {
-    forgetVersion++
+    bumpForgetVersion(id)
     const s = load()
     const names = [s.profiles?.[id]?.name, s.profiles?.[id]?.alias].filter(Boolean)
     const noMemory = keepNoMemory && !remembers(id, s)
@@ -398,7 +432,7 @@ export function createMemoryStore({
     if (!isChatId(id) || typeof enabled !== 'boolean')
       return { ok: false, message: '用户 ID 或开关不对' }
     if (isOwner(id)) return { ok: false, message: '不能对主人设置不再记住' }
-    forgetVersion++
+    bumpForgetVersion(id)
     const s = load()
     s.profiles ||= {}
     s.profiles[id] = { ...(s.profiles[id] || {}), noMemory: enabled }
@@ -506,6 +540,7 @@ export function createMemoryStore({
     guard = null,
     acquaintedOnly = false,
   }: MemoryInput) {
+    if (getConfig().memory?.enabled === false) return { ok: false, message: '当前机器人的记忆已关闭' }
     if (getConfig().debug) {
       log.info(`[调试] 不写记忆：${String(text || '').slice(0, 120)}`)
       return { ok: true, debug: true, message: '调试模式：不写记忆' }
@@ -710,7 +745,7 @@ export function createMemoryStore({
     return state.items
       .filter(
         (m) =>
-          (!accountRoom || sameRoomAccount(m.chatId, accountRoom)) &&
+          (!accountRoom || m.chatId === accountRoom) &&
           rememberedItem(m, state) &&
           isCurrent(m) &&
           (m.source === 'event' || m.source === 'diary') &&
@@ -1019,6 +1054,7 @@ export function createMemoryStore({
     recommendations,
     deleteGist,
   } = createPanelViews({
+    accountSelfId,
     load,
     save,
     list,
@@ -1069,6 +1105,7 @@ export function createMemoryStore({
           isCurrent(m) &&
           m.kind !== 'seen' &&
           m.scope !== 'group' &&
+          (!m.chatId || sameRoomKind(m.chatId, 'private', String(qq))) &&
           !['hearsay', 'guess'].includes(m.status) &&
           String(m.about) === String(qq),
       )
@@ -1148,9 +1185,7 @@ export function createMemoryStore({
     hintCache,
     load,
     save,
-    bumpForgetVersion: () => {
-      forgetVersion++
-    },
+    bumpForgetVersion,
     currentForgetVersion,
     profileKey,
     add,
@@ -1569,6 +1604,9 @@ export function createMemoryStore({
     },
     dueFollowUp,
     markFollowUpAsked,
+    recordGlimpse,
+    groupNews: (room: string, self: string, persona: string) =>
+      groupNews(getConfig(), load().chats, room, self, persona),
     noteVia,
     contextVia,
     recallHint,

@@ -55,7 +55,7 @@ function freshStore(tag, memory = {}) {
   }
 }
 
-test('F1：群聊 / 非主人私聊只看当前聊天来源的记忆，主人私聊可看全部', () => {
+test('F1：群聊 / 非主人私聊只看当前聊天来源的记忆，主人私聊默认可读授权群内容', () => {
   const { store } = freshStore('f1')
   const query = '密码 外卖 篮球 周六 欠 500 私事'
 
@@ -156,6 +156,7 @@ test('F1：群聊 / 非主人私聊只看当前聊天来源的记忆，主人私
   assert.match(owner, /OWNER_ABOUT_GUEST_CANARY/)
   assert.match(owner, /OWNER_DIARY_CANARY/, '日记/经历仍进主人私聊')
   assert.match(owner, /GROUP_555_PUBLIC/)
+  assert.doesNotMatch(owner, /GUEST_PRIVATE_SAME_CHAT|GROUP_556_CANARY/)
 })
 
 test('F1：社交场景取不到当前聊天 id 时不放行（fail closed）', () => {

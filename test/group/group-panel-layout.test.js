@@ -43,6 +43,7 @@ function panel() {
   }
   new PanelScript(injectExports(source, '{ GroupOverrides, Group }')).runInNewContext({
     structuredClone,
+    URLSearchParams,
     window: {
       __ModuleLoader__: {
         load: (v) => {
@@ -71,10 +72,11 @@ function panel() {
     Group,
   }
 }
-function nodes(root) {
+function nodes(root, stopAt = null) {
   const expand = (node, depth = 0) => {
     if (!node || typeof node !== 'object' || depth > 24) return node
     if (Array.isArray(node)) return node.map((n) => expand(n, depth + 1))
+    if (node.type?.name === stopAt) return node
     if (typeof node.type === 'function') {
       try {
         const kids = [].concat(node.children ?? []).filter((c) => c !== undefined)
@@ -119,7 +121,7 @@ test('按群设置包含仅旁听的群，添加和切换选中项不会开放�
     find(tree, (n) => n.props['aria-label'] === `群 ${P} 响应模式`).props.value,
     undefined,
   )
-  find(tree, (n) => n.props['aria-label'] === '查找或添加群 ID').props.onChange({
+  find(p.render(), (n) => n.props['aria-label'] === '查找或添加群 ID').props.onChange({
     target: { value: '60000006' },
   })
   tree = p.render()
@@ -154,25 +156,10 @@ test('只有不响应可切换旁听，经过 AI 和仅模块后仍记住原选�
   assert.deepEqual(p.draft.group.overrides, before.group.overrides)
 })
 
-test('开关与概率分别修改，跟随默认与 /quiet 留下的值可见', () => {
+test('会话限制不再重复编辑单个会话的接话开关和插话概率', () => {
   const p = panel()
-
-  let tree = p.render()
-  find(tree, (n) => n.props['aria-label'] === `群 ${G} 聊起来后继续回应`).props.onClick()
-  tree = p.render()
-  find(tree, (n) => text(n) === '开' && n.props.onClick).props.onClick()
-  assert.deepEqual(p.draft.group.overrides[G], { proactiveEnabled: false, engagedEnabled: true })
-  find(p.render(), (n) => n.props['aria-label'] === `群 ${G} 插话概率`).props.onChange({
-    target: { value: '0' },
-  })
-  assert.match(text(p.render()), /主动插话关（基础 0%），继续回应开/)
-  tree = p.render()
-  find(tree, (n) => n.props['aria-label'] === `群 ${G} 没人叫时主动插话`).props.onClick()
-  tree = p.render()
-  find(tree, (n) => text(n) === '使用群聊通用设置' && n.props.onClick).props.onClick()
-  assert.equal(p.draft.group.overrides[G].proactiveEnabled, undefined)
-  assert.equal(p.draft.group.overrides[G].engagedEnabled, true)
-  assert.equal(p.draft.group.overrides[G].interjectChance, 0)
+  assert.ok(!nodes(p.render()).some(n => /插话概率|继续回应|主动插话/.test(n.props?.['aria-label'])))
+  assert.deepEqual(p.draft.group.overrides[G], { proactiveEnabled: false })
 })
 
 test('页面默认展示共用设置，分区切换不修改配置，旧入口和搜索仍能找到', () => {
@@ -188,11 +175,11 @@ test('页面默认展示共用设置，分区切换不修改配置，旧入口�
     tree = p.render(p.Group)
   }
   assert.deepEqual(p.draft, before)
-  assert.match(srcText, /打开群聊设置/)
+  assert.match(srcText, /打开聊天设置/)
   assert.match(srcText, /群聊 发言 白名单/)
 })
 
-test('共用配置直接展示会话行为，单个会话先选择平台和 ID', () => {
+test('共用配置直接展示会话行为，单个会话从平台的会话列表选择', () => {
   const p = panel()
   const tree = p.render(p.Group)
   const headings = nodes(tree)
@@ -203,6 +190,23 @@ test('共用配置直接展示会话行为，单个会话先选择平台和 ID',
   find(tree, (n) => n.type === 'button' && text(n) === '单个会话').props.onClick()
   const single = p.render(p.Group)
   assert.ok(find(single, (n) => n.type === 'button' && text(n) === '添加会话').props.disabled)
+  const form = find(single, n => n.type === 'form')
+  assert.ok(nodes(form).some(n => (n.props?.ariaLabel || n.props?.['aria-label']) === '选择会话'))
+  assert.ok(!nodes(form).some(n => n.type === 'input' && n.props?.type !== 'search'))
+})
+
+test('单个会话的删除按钮紧邻配置左侧，保留其他会话和共用配置', () => {
+  const p = panel()
+  const key = JSON.stringify(['sandbox', 'group', 'sandbox-1'])
+  const other = JSON.stringify(['qq', 'group', 'sandbox-1'])
+  p.draft.chatRooms = { [key]: { group: { interjectChance: 0.1 } }, [other]: {} }
+  const expected = structuredClone(p.draft)
+  delete expected.chatRooms[key]
+  find(p.render(p.Group), n => n.type === 'button' && text(n) === '单个会话').props.onClick()
+  const actions = nodes(p.render(p.Group), 'Btn').filter(n => ['删除', '配置'].includes(text(n)) && n.props.onClick)
+  assert.deepEqual(actions.map(text), ['删除', '配置', '删除', '配置'])
+  actions[0].props.onClick()
+  assert.deepEqual(p.draft, expected)
 })
 
 test('通用规则只改通用字段，不覆盖单群选择；回复页不再混入群叫醒规则', () => {
@@ -214,23 +218,10 @@ test('通用规则只改通用字段，不覆盖单群选择；回复页不再�
   assert.doesNotMatch(source, /label: '用哪些称呼叫它'[\s\S]{0,400}merge\.enabled/)
 })
 
-test('插话频率展开且可改，恢复通用只清除本群接话设置', () => {
-  const p = panel(),
-    before = structuredClone(p.draft)
-  let tree = p.render()
-  const advanced = find(
-    tree,
-    (n) =>
-      n.type === 'details' &&
-      (n.children || []).some((c) => c?.type === 'summary' && text(c) === '插话频率与次数'),
-  )
-  assert.equal(advanced.props.open, true)
-  find(advanced, (n) => n.props['aria-label'] === `群 ${G} 插话概率`).props.onChange({
-    target: { value: '0' },
-  })
-  assert.equal(p.draft.group.overrides[G].interjectChance, 0)
-  find(p.render(), (n) => text(n) === '本群接话改用通用设置' && n.props.onClick).props.onClick()
-  const expected = structuredClone(before)
-  delete expected.group.overrides[G]
+test('清除旧设置只影响当前群，保留响应模式与旁听', () => {
+  const p = panel()
+  const expected = structuredClone(p.draft)
+  find(p.render(), n => text(n) === '清除旧设置' && n.props.onClick).props.onClick()
+  expected.group.overrides[G] = {}
   assert.deepEqual(p.draft, expected)
 })

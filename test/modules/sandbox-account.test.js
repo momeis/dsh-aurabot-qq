@@ -95,6 +95,7 @@ test('宿主按实际注册区分沙盒与同号 Satori，隔离 Admin、名单�
       owners: [{ platform: 'sandbox', botId: 'foreign-satori', userId: 'remote-owner' }],
     }),
   )
+  fake.ctx.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) })
   const app = (await import('../../packages/app/index.ts')).apply(fake.ctx)
   await app.ready
   const call = async (path, body) => (await fake.call(path, body)).json()
@@ -157,6 +158,8 @@ test('宿主按实际注册区分沙盒与同号 Satori，隔离 Admin、名单�
     )
   }
   await probeAt(foreign.url, 'rank 1 via foreign-satori')
+  const preview = await call('/panel/messages')
+  assert.ok(preview.rows.some(row => row.botId === externalBot.id))
   assert.ok((await call('/save', { enabled: false })).ok)
   const pulse = await call('/panel/pulse')
   assert.ok(pulse.connections.every((row) => !row.enabled && row.stage !== 'connected'))
@@ -168,4 +171,6 @@ test('宿主按实际注册区分沙盒与同号 Satori，隔离 Admin、名单�
     return state.connected && state
   })
   await probeAt(resumed.url, 'rank 5 via ' + sharedId)
+  const afterLocal = await call('/panel/messages')
+  assert.ok(!afterLocal.rows.some(row => row.botId === localBot.id && row.platform === localBot.platform))
 })

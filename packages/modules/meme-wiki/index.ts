@@ -380,11 +380,6 @@ export function apply(ctx: PluginContext) {
 
   const inChat = (where: { target?: { type: string } }) =>
     ['private', 'group'].includes(where.target?.type)
-  ctx.prompt.section('lookup', (where) =>
-    inChat(where)
-      ? '【梗知识库】仅当你察觉对方消息里出现陌生黑话、网络流行语、缩写或你拿不准的近期热梗时，先调用 aura-tool-lookup_meme 查清背景再自然作答；普通闲聊不要调用。'
-      : '',
-  )
   ctx.tool(
     (where) => {
       if (!inChat(where)) return []
@@ -392,7 +387,7 @@ export function apply(ctx: PluginContext) {
         defineTool({
           name: 'lookup_meme',
           description:
-            '查询网络热梗、黑话、二次元术语与近期流行语释义（依次检索本地拼音模糊词库、cnmeme.wiki 与萌娘百科）。返回内容仅为背景参考资料。',
+            '仅在陌生用语影响理解时查询含义。结果仅供参考，普通闲聊无需查词或解释。',
           properties: { query: str('要查询的梗词、黑话或缩写') },
           required: ['query'],
           execute: async ({ query }) => {

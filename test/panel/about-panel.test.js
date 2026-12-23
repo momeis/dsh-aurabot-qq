@@ -13,7 +13,8 @@ test('面板源码契约：「关于」在独立侧栏底部，全局设置固�
   assert.ok(
     src.includes("const primaryWorkbench = ['overview', 'global', 'archive']"),
   )
-  assert.ok(src.includes("const moreWorkbench = ['page:/sandbox', 'database', 'logs', ...pages]"))
+  assert.ok(src.includes("const moreWorkbench = ['messages', 'database', ...pages]"))
+  assert.match(src, /<\/MoreApps>\s*\)\}\s*\{item\('logs'\)\}/)
   assert.match(about, /<BrandMark\s+size=\{160\}\s+interactive\s*\/>/)
 
   assert.ok(src.includes('about: About'), '组件表缺 about → About 的接线')

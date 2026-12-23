@@ -1,5 +1,6 @@
 import type { Element, Target } from './platform.js'
 import type { Bot } from './bot.js'
+import type { ChatModelChoice } from './services.js'
 import type { ToolSpec } from './commands.js'
 
 export interface ChatLine {
@@ -109,7 +110,7 @@ export interface ChatFacade {
   speakersOf(sessionId: string): string[]
   personaOf(sessionId: string): string
   lastTextOf(sessionId: string): string
-  modelFor(chat: unknown): string
+  modelFor(chat: unknown): (ChatModelChoice & { reasoningEffort?: string }) | null | undefined
   markSlowNotice(sessionId: string): void
   recentFiles(room: string): Array<{ id?: string; name: string; [key: string]: unknown }>
   recentMedia(room: string): any

@@ -1447,9 +1447,12 @@ export async function ensureNotRainMeowDaemon(opts?: {
 }
 
 async function daemonApi<T>(daemon: ActiveDaemon, path: string, init?: RequestInit): Promise<T> {
+  const timeout = AbortSignal.timeout(20_000)
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout
   const send = async () =>
     fetch(`${daemon.url}${path}`, {
       ...init,
+      signal,
       headers: {
         'content-type': 'application/json',
         'x-notrainmeow-token': daemon.token,
@@ -1458,7 +1461,7 @@ async function daemonApi<T>(daemon: ActiveDaemon, path: string, init?: RequestIn
     })
   let response = await send()
   if (response.status === 401) {
-    daemon.token = await loginDaemon(daemon.url)
+    daemon.token = await loginDaemon(daemon.url, signal)
     response = await send()
   }
   const text = await response.text()
@@ -1631,17 +1634,20 @@ export function buildOneBotWsConfig(
 export async function provisionNotRainMeowOneBotWs(
   daemon: ActiveDaemon,
   uin: string,
-  preferred?: { wsUrl?: string; wsToken?: string; baseDir?: string },
+  preferred?: { wsUrl?: string; wsToken?: string; baseDir?: string; signal?: AbortSignal },
 ): Promise<{ wsUrl: string; wsToken: string }> {
   let existing: Record<string, any> | undefined
   try {
     const res = await daemonApi<{ config?: Record<string, any> }>(
       daemon,
       `/api/config/${encodeURIComponent(uin)}`,
-      { method: 'GET' },
+      { method: 'GET', signal: preferred?.signal },
     )
     existing = res?.config
-  } catch {}
+  } catch (error) {
+    preferred?.signal?.throwIfAborted()
+    if (error instanceof Error && error.name === 'TimeoutError') throw error
+  }
 
   const meta = readMeta(preferred?.baseDir)
   const initialized = Array.isArray(meta.initializedUins) ? meta.initializedUins : []
@@ -1675,21 +1681,21 @@ export async function provisionNotRainMeowOneBotWs(
       errors?: Array<{ name?: string; kind?: string; error?: string; message?: string }>
     }>(daemon, `/api/config/${encodeURIComponent(uin)}`, {
       method: 'POST',
+      signal: preferred?.signal,
       body: JSON.stringify(nextConfig),
     })
   }
 
-  const firstRes = await applyConfig(port)
-  const aurabotFailed =
-    Array.isArray(firstRes?.errors) &&
-    firstRes.errors.some(
+  const failed = (res: Awaited<ReturnType<typeof applyConfig>>) =>
+    res?.applied === false || (Array.isArray(res?.errors) && res.errors.some(
       (item) =>
         item?.name === NOTRAINMEOW_DEFAULT_WS_NAME ||
         String(item?.error || item?.message || '').includes(`:${port}`),
-    )
-  if (aurabotFailed) {
+    ))
+  if (failed(await applyConfig(port))) {
     port = await findFreeLocalPort()
-    await applyConfig(port)
+    if (failed(await applyConfig(port)))
+      throw new Error('内置协议端未能启用 OneBot WebSocket，换用空闲端口后仍失败，请检查内置协议端日志')
   }
 
   if (isFirstInit) {
@@ -1748,7 +1754,10 @@ export async function injectNotRainMeowProcess(
     )
   }
 
-  const ws = await provisionNotRainMeowOneBotWs(daemon, info.uin, { baseDir: opts?.baseDir })
+  const ws = await provisionNotRainMeowOneBotWs(daemon, info.uin, {
+    baseDir: opts?.baseDir,
+    signal: opts?.signal,
+  })
   return {
     pid: info.pid,
     uin: info.uin,
@@ -1825,6 +1834,8 @@ export async function ensureNotRainMeowAccountReady(opts: {
       },
     )
     target = normalizeProcessInfo(res.process) || target
+  }
+  if (target) {
     const deadline = Date.now() + 15000
     while (
       Date.now() < deadline &&
@@ -1843,12 +1854,14 @@ export async function ensureNotRainMeowAccountReady(opts: {
     }
   }
 
-  const uin = (expectedSelfId && /^\d+$/.test(expectedSelfId) ? expectedSelfId : target?.uin) || ''
-  if (!uin) {
-    throw new Error('内置协议端已启动，但尚未检测到已登录的 QQ 账号，请先在 QQ 客户端登录并注入')
-  }
+  if (!target?.connected || !target.uin || !/^\d+$/.test(target.uin))
+    throw new Error('内置协议端尚未连接已登录的 QQ，请确认客户端已登录后重试')
+  if (expectedSelfId && target.uin !== expectedSelfId)
+    throw new Error('内置协议端返回的 QQ 账号与配置不一致，请检查登录账号')
+  const uin = target.uin
   const ws = await provisionNotRainMeowOneBotWs(daemon, uin, {
     baseDir: opts.baseDir,
+    signal: opts.signal,
     wsUrl: opts.wsUrl,
     wsToken: opts.wsToken,
   })

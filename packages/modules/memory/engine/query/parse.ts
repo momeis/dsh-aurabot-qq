@@ -128,8 +128,8 @@ export const relationPair = (r) => [r.subjQq || r.subj, r.objQq || r.obj].sort()
 export const relationHas = (r, qq, names = []) =>
   String(r.subjQq || '') === String(qq) ||
   String(r.objQq || '') === String(qq) ||
-  names.includes(r.subj) ||
-  names.includes(r.obj)
+  (!r.subjQq && names.includes(r.subj)) ||
+  (!r.objQq && names.includes(r.obj))
 
 export const COMPRESS = { maxCallsPerRun: 2, minItems: 4, maxItems: 8, minChars: 8, maxChars: 120 }
 const COMPRESS_SENSITIVE = /密码|口令|验证码|token|api.?key|secret|身份证|银行卡/i

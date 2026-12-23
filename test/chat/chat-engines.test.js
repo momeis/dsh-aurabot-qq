@@ -21,7 +21,10 @@ test('插件的会话时间线排除已撤回消息及其他机器人的流水',
   const target = { platform: 'matrix', botId: 'home', type: 'private', id: 'alex' }
   const room = roomKey(target)
   const rows = [
-    { chatId: room, text: '可见' },
+    { chatId: room, text: '可见', selfId: 'bot', personaId: 'persona' },
+    { chatId: room, text: '其他人格', selfId: 'bot', personaId: 'other' },
+    { chatId: room, text: '换号', selfId: 'other', personaId: 'persona' },
+    { chatId: room, text: '身份未知' },
     { chatId: room, text: '撤回', forgottenAt: 1 },
     { chatId: roomKey({ ...target, botId: 'work' }), text: '另一账号' },
   ]

@@ -71,11 +71,11 @@ test('四个工作线程同时登记机器人，同一份会话映射保留所�
   const done = Promise.all(workers.map((worker) => once(worker, 'exit')))
   for (const worker of workers) worker.postMessage('start')
   for (const [code] of await done) assert.equal(code, 0)
-  const { archiveAccounts } = JSON.parse(readFileSync(file, 'utf8'))
+  const { chats } = JSON.parse(readFileSync(file, 'utf8'))
   for (let i = 0; i < workers.length; i++) {
     for (let j = 0; j < 20; j++) {
       const botId = i + '-' + j
-      assert.equal(archiveAccounts[JSON.stringify(['qq', botId])], botId)
+      assert.equal(chats['private:100#qq/' + botId].sessionId, botId)
     }
   }
 })
@@ -87,8 +87,12 @@ test('会话映射更新中断会释放锁，原文件损坏时拒绝以空映�
     state.chats.bad = {}
     throw Error('中止写入')
   }), /中止写入/)
-  assert.equal(store.archiveNamespace('100'), 'account:100')
   assert.deepEqual(store.map().chats, {})
+  store.updateMap((state) => {
+    state.chats.good = { sessionId: '100' }
+    return true
+  })
+  assert.deepEqual(store.map().chats, { good: { sessionId: '100' } })
   writeFileSync(file, '{')
   assert.throws(() => store.updateMap(() => true), SyntaxError)
   assert.equal(readFileSync(file, 'utf8'), '{')

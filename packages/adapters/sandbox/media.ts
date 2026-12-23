@@ -2,31 +2,10 @@ import { openSync, closeSync, fstatSync, readFileSync } from 'node:fs'
 import { basename, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fromSatori, toSatoriBody } from '../../../src/core/message/satori/satori.ts'
-import { mimeOf } from '../../../src/core/message/media/inspect.ts'
+import { mediaType } from '../../../src/core/message/media/inspect.ts'
+export { mediaType }
 
 const maxBytes = 50 * 1024 * 1024
-const playable =
-  /^(?:image\/(?:png|jpeg|gif|webp|avif)|audio\/(?:mpeg|mp3|ogg|wav|x-wav|webm|mp4|aac|flac)|video\/(?:mp4|webm|ogg))$/i
-
-export function mediaType(bytes: Buffer, hint = '', type = '') {
-  const image = mimeOf(bytes)
-  if (image !== 'application/octet-stream') return image
-  const magic = bytes.toString('latin1', 0, 16)
-  if (magic.startsWith('RIFF') && magic.slice(8, 12) === 'WAVE') return 'audio/wav'
-  if (magic.startsWith('OggS'))
-    return type === 'video' || hint === 'video/ogg' ? 'video/ogg' : 'audio/ogg'
-  if (magic.startsWith('fLaC')) return 'audio/flac'
-  if (magic.startsWith('ID3')) return 'audio/mpeg'
-  if (bytes[0] === 255 && (bytes[1] & 0xe0) === 0xe0)
-    return (bytes[1] & 0xf6) === 0xf0 ? 'audio/aac' : 'audio/mpeg'
-  if (magic.slice(4, 8) === 'ftyp') {
-    if (['avif', 'avis'].includes(magic.slice(8, 12))) return 'image/avif'
-    return type === 'voice' || hint === 'audio/mp4' ? 'audio/mp4' : 'video/mp4'
-  }
-  if (bytes.length >= 4 && bytes.readUInt32BE() === 0x1a45dfa3)
-    return type === 'voice' || hint === 'audio/webm' ? 'audio/webm' : 'video/webm'
-  return playable.test(hint) ? hint.toLowerCase() : 'application/octet-stream'
-}
 
 type Store = (bytes: Buffer, mime: string, name: string) => Promise<string>
 

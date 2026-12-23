@@ -61,8 +61,12 @@ export function PluginPageFrame({
       src={url.href}
       onLoad={send}
       allow={sandboxPage ? 'microphone' : undefined}
+      style={sandboxPage ? {
+        display: 'block', width: '100%', height: 'clamp(420px, calc(100dvh - 160px), 1100px)',
+        border: '1px solid var(--t-line)', borderRadius: 14,
+      } : undefined}
       title={page.name}
-      className={'v2-frame ' + (sandboxPage ? 'ab-sandbox-frame' : '')}
+      className={sandboxPage ? 'ab-sandbox-frame' : 'v2-frame'}
     />
   )
 }

@@ -19,6 +19,7 @@ import {
   findConflictingProcesses,
   formatNotRainMeowConflictError,
   normalizeProcessInfo,
+  provisionNotRainMeowOneBotWs,
   notRainMeowWebuiLink,
   qqAvatarUrl,
   releaseNotRainMeowRuntime,
@@ -312,6 +313,28 @@ test('extractNotRainMeowZip strips single root folder and downloads cleanly with
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('内置网关应用配置失败时换端口，第二次仍失败就返回明确原因', async (t) => {
+  const baseDir = mkdtempSync(join(tmpdir(), 'aurabot-onebot-ws-'))
+  t.after(() => rmSync(baseDir, { recursive: true, force: true }))
+  const ports = []
+  const daemon = { url: 'http://localhost', token: 'test' }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, daemon.url + '/api/config/12345')
+    assert.ok(init.signal)
+    if (init.method === 'GET') return Response.json({ config: {} })
+    ports.push(JSON.parse(init.body).networks.wsServers[0].port)
+    return Response.json({ applied: ports.length === 4 })
+  })
+  const preferred = { baseDir, wsUrl: 'ws://127.0.0.1:1234' }
+  await assert.rejects(provisionNotRainMeowOneBotWs(daemon, '12345', preferred), /换用空闲端口后仍失败/)
+  assert.equal(ports.length, 2)
+  const ws = await provisionNotRainMeowOneBotWs(daemon, '12345', preferred)
+  assert.equal(ports.length, 4)
+  assert.equal(ports[2], 1234)
+  assert.notEqual(ports[3], 1234)
+  assert.equal(ws.wsUrl, 'ws://127.0.0.1:' + ports[3])
 })
 
 test('buildOneBotWsConfig and normalizeProcessInfo produce valid OneBot WS entry', () => {

@@ -13,6 +13,20 @@ import { createSessionBindings } from '../../packages/modules/chat/session/bindi
 import { h } from '../../src/core/message/element/element.ts'
 import { clockLabel } from '../../src/chat/reply/format/sanitize.ts'
 
+test('子任务不复制主会话提示词，主会话跟随插件卸载', () => {
+  const live = new Map(['prompt', 'tool'].map(category => [category, {
+    key: category, moduleId: category, source: 'user', def: { category, platforms: ['qq'] },
+    contexts: ['section', 'turn', 'context'].map(kind => promptBlock(category, kind, 'style', '风格')),
+  }]))
+  const reg = createContributions(live, () => ({}), assert.fail, assert.fail)
+  const blocks = ['section', 'context', 'turn'].flatMap(k => reg.promptBlocks(k))
+  for (const block of blocks) assert.equal(block.read({ task: true, target: { platform: 'qq' } }), '')
+  const section = reg.promptBlocks('section').find(b => b.name.includes('prompt'))
+  assert.equal(section.read({}), '风格')
+  live.delete('prompt')
+  assert.equal(section.read({}), '')
+})
+
 test('#87 ctx.prompt 支持静态文本、动态回调、按房间轮次提醒与插件清理', () => {
   const recA = {
     key: 'mod-a',

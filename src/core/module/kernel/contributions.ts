@@ -343,6 +343,7 @@ export function createContributions(
       .map((block) => ({
         name: block.name,
         read(args) {
+          if (args?.task) return ''
           if (live.get(rec.key) !== rec || !rec.contexts.includes(block)) return ''
           try {
             return block.read(args)

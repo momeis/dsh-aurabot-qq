@@ -61,6 +61,28 @@ function line(value: unknown) {
   return typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim().slice(0, 200) : ''
 }
 
+function pluginPermitted(rec: ModuleRecord, cfg, where, native = false) {
+  if (rec.stopped) return false
+  const filter = cfg.pluginFilters?.[rec.moduleId]
+  if (!filter || !supportsPluginFilter(rec.source === 'builtin', rec.def.filter)) return true
+  const t = where.target
+  if (native) return matchesPluginFilter(filter, where.session)
+  const senders = where.actors?.() || []
+  const users = senders.length ? senders : [where.session?.userId]
+  return users.every((userId) =>
+    matchesPluginFilter(filter, {
+      platform: t?.platform,
+      bot: { id: t?.botId, selfId: where.selfId },
+      type: t?.type,
+      channelId: t?.id,
+      isPrivate: t?.type === 'private',
+      guildId: where.chat?.groupId,
+      userId,
+      authority: where.session?.authority,
+    }),
+  )
+}
+
 function identity(where) {
   return JSON.stringify([where.selfId, where.level, where.session?.authority,
     where.session?.platformTurn, [...(where.actors?.() || [])].sort()])
@@ -98,27 +120,7 @@ export function createChatTools(getConfig, collect, note) {
     if (map.size > maxRooms) map.delete(map.keys().next().value!)
   }
   function chatTools(where, native = false, options?: Options) {
-    const permitted = (rec: ModuleRecord) => {
-      if (rec.stopped) return false
-      const filter = getConfig().pluginFilters?.[rec.moduleId]
-      if (!filter || !supportsPluginFilter(rec.source === 'builtin', rec.def.filter)) return true
-      const t = where.target
-      if (native) return matchesPluginFilter(filter, where.session)
-      const senders = where.actors?.() || []
-      const users = senders.length ? senders : [where.session?.userId]
-      return users.every((userId) =>
-        matchesPluginFilter(filter, {
-          platform: t?.platform,
-          bot: { id: t?.botId, selfId: where.selfId },
-          type: t?.type,
-          channelId: t?.id,
-          isPrivate: t?.type === 'private',
-          guildId: where.chat?.groupId,
-          userId,
-          authority: where.session?.authority,
-        }),
-      )
-    }
+    const permitted = (rec: ModuleRecord) => pluginPermitted(rec, getConfig(), where, native)
     const read = (only?: ModuleRecord): Entry[] => {
       const cfg = getConfig()
       const participants = where.session?.participantRanks

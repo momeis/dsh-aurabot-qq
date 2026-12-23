@@ -37,6 +37,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       kind: ${{ steps.version.outputs.kind }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,11 +99,16 @@ jobs:
           path: development.json
           retention-days: 1
       - name: Build and verify installable package
+        id: pack
         env:
           VERSION: ${{ steps.version.outputs.package_version }}
         run: |
           pnpm run build
+          # 本地源码保持 private。两个发布渠道共用下面这份安装包。
+          jq 'del(.private)' package.json > package.publish.json
+          mv package.publish.json package.json
           pnpm pack --out "aurabot-$VERSION.tgz"
+          echo "sha256=$(sha256sum "aurabot-$VERSION.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           tar tzf "aurabot-$VERSION.tgz" > "$RUNNER_TEMP/files"
           for path in index.mjs lib/packages/app/index.js lib/revision.txt dist/client.js dist/sdk/index.mjs dist/sdk/aurabot.d.ts cordis.patch.yml; do
             grep -Fx "package/$path" "$RUNNER_TEMP/files"
@@ -114,6 +120,12 @@ jobs:
           export DSH_BIN="$RUNNER_TEMP/harness/node_modules/@deepseek-ai/dsh/lib/bin.js"
           export EXPECTED_AURABOT_COMMIT="$GITHUB_SHA"
           node scripts/verify-install.mjs "aurabot-$VERSION.tgz" release
+      - name: Check npm package without publishing
+        working-directory: ${{ runner.temp }}
+        env:
+          VERSION: ${{ steps.version.outputs.package_version }}
+        run: |
+          npm publish "$GITHUB_WORKSPACE/aurabot-$VERSION.tgz" --dry-run --ignore-scripts --tag beta --access public --registry=https://registry.npmjs.org/
       - uses: actions/upload-artifact@v4
         with:
           name: framework
@@ -142,6 +154,55 @@ jobs:
             *) echo "::error::Unknown release kind"; exit 1 ;;
           esac
           gh release create "v$VERSION" "aurabot-$VERSION.tgz" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes "${flags[@]}"
+
+  npm:
+    needs: [build, publish]
+    if: github.repository == 'aureth-labs/dsh-aurabot' && github.ref == 'refs/heads/v2' && needs.build.outputs.version && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify the published GitHub asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^2\.[0-9]+\.[0-9]+(-[0-9a-zA-Z.-]+)?$ ]]
+          file="aurabot-$VERSION.tgz"
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+          echo "$SHA256  $file" | sha256sum --check
+          tar -xOf "$file" package/package.json | jq -e --arg version "$VERSION" '
+            .name == "dsh-aurabot-qq" and .version == $version and
+            .private != true and .publishConfig == null and
+            .repository.url == "https://github.com/aureth-labs/dsh-aurabot.git"'
+          test "$(tar -xOf "$file" package/lib/revision.txt)" = "$GITHUB_SHA"
+      - name: Publish V2 to npm with OIDC
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          file="aurabot-$VERSION.tgz"
+          registry=https://registry.npmjs.org
+          # V2 使用 beta，latest 留给 V1。重试时只接受内容完全相同的已发布版本。
+          code=$(curl -sS --retry 3 -o metadata.json -w '%{http_code}' "$registry/dsh-aurabot-qq/$VERSION")
+          case "$code" in
+            200)
+              integrity="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
+              test "$(jq -r .dist.integrity metadata.json)" = "$integrity"
+              echo "dsh-aurabot-qq@$VERSION already published with matching integrity"
+              ;;
+            404)
+              npm publish "./$file" --ignore-scripts --tag beta --access public --provenance --registry="$registry/"
+              ;;
+            *) echo "::error::npm registry returned HTTP $code"; exit 1 ;;
+          esac
 
   attach-model:
     needs: [build, publish]

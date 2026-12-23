@@ -69,16 +69,17 @@ test('夜间反复检查、跨日和恢复状态都保留有效排期，只顺�
   assert.ok(next >= at(14, 8, 15) && next <= at(14, 11))
 })
 
-test('休息日重启后不会重新抽签，第二天可重新选择', () => {
+test('休息日仅是建议，重启后仍允许人格选择', () => {
   const now = at(13, 10)
   const state = createPurposeState(now)
   const rest = evaluatePurposeTick({ now, state, config, random: () => 0.1 })
-  assert.equal(rest.reason, 'rest-day')
+  assert.equal(rest.action, 'run')
+  assert.equal(state.socialDay, 'rest')
   const restored = normalizePurposeState(JSON.parse(JSON.stringify(state)), now)
   const env = { socialRandom: () => assert.fail('当天已经做过决定') }
   assert.equal(
-    evaluatePurposeTick({ now: at(13, 15), state: restored, config, env }).reason,
-    'rest-day',
+    evaluatePurposeTick({ now: at(13, 15), state: restored, config, env }).action,
+    'run',
   )
   assert.equal(
     evaluatePurposeTick({ now: at(14, 10), state: restored, config, random: () => 0.8 }).action,
@@ -162,7 +163,7 @@ test('以沙盒为测试传输，模拟真实账号连续七天核对主动私�
   t.mock.method(Date, 'now', () => now)
   t.mock.method(Math, 'random', seededRandom(38751))
   const draw = seededRandom(40005)
-  const generations = []
+  const generations = [], appointments = [], thoughts = []
   const ctx = {
     scope: { isActive: true },
     root: { config: cfg },
@@ -175,13 +176,23 @@ test('以沙盒为测试传输，模拟真实账号连续七天核对主动私�
     get: (k) => services.get(k),
     require: (k) => services.get(k),
     llm: {
-      async generate() {
+      async generate({ text }) {
+        const { instruction } = JSON.parse(text)
+        if (instruction.includes('精确预约到点')) {
+          appointments.push(now)
+          const { note } = JSON.parse(instruction.split('\n').find(line => line.startsWith('{')))
+          return '<message>别忘了' + note + '</message>'
+        }
+        if (instruction.includes('自主计划的复看时间')) {
+          thoughts.push(instruction)
+          return '/'
+        }
         generations.push(now)
         return [
           '<message>上次聊的曲子，后来听完了吗？</message>',
           '<message>周末想不想一起看新番？</message>',
           '<message>音乐会的票买好了吗？</message>',
-        ][generations.length - 1]
+        ][generations.length - 1] ?? '/'
       },
     },
   }
@@ -246,13 +257,13 @@ test('以沙盒为测试传输，模拟真实账号连续七天核对主动私�
       await Promise.all([scheduler.tickAppointments(), scheduler.tick()])
     else await scheduler.tick()
     if (now === at(15, 7, 40)) {
-      assert.deepEqual(owner().intentions(), [])
+      assert.equal(owner().intentions().length, 1)
       assert.ok(
         owner()
           .reminders()
           .some((row) => row.at === at(15, 8)),
       )
-      t.diagnostic('2026-12-15 07:40:00 收到私聊，取消 08:00 问候，保留打卡预约')
+      t.diagnostic('2026-12-15 07:40:00 收到私聊，保留 08:00 自主判断，保留打卡预约')
     }
     if (now === at(13)) lastPlan = owner().state().nextFireAt
     if (now % (60 * minute) === 0) {
@@ -268,38 +279,21 @@ test('以沙盒为测试传输，模拟真实账号连续七天核对主动私�
   ))
     t.diagnostic(stamp(time) + ' ' + reason)
   assert.deepEqual(
-    out.filter((m) => m.content.includes('提醒你')).map((m) => m.at),
+    out.filter((m) => m.content.includes('别忘了')).map((m) => m.at),
     [at(14, 7, 30), at(15, 8), at(16, 13)],
   )
   assert.deepEqual(
-    out.filter((m) => !m.content.includes('提醒你')).map((m) => m.at),
-    generations,
+    out.filter((m) => !m.content.includes('别忘了')).map((m) => m.at),
+    generations.slice(0, 3),
   )
   assert.equal(generations[0], lastPlan)
-  assert.deepEqual(
-    generations.map((ms) => new Date(ms).getDate()),
-    [13, 17, 18],
-  )
-  assert.ok(
-    generations.every(
-      (ms) =>
-        new Date(ms).getHours() >= 8 &&
-        new Date(ms).getHours() < 23 &&
-        ms !== at(new Date(ms).getDate(), 8),
-    ),
-  )
-  assert.deepEqual(draws, [13, 16, 17, 18])
-  for (const [day, reason] of [
-    [14, 'awaiting-reply'],
-    [15, 'already-chatted'],
-    [16, 'rest-day'],
-    [19, 'awaiting-reply'],
-  ]) {
-    assert.ok(
-      skips.some(([ms, why]) => new Date(ms).getDate() === day && why === reason),
-      reason,
-    )
-  }
+  assert.deepEqual(appointments, [at(14, 7, 30), at(15, 8), at(16, 13)])
+  assert.equal(thoughts.length, 1)
+  assert.match(thoughts[0], /刚刚|分钟前/)
+  assert.ok(generations.length >= 3)
+  assert.ok(generations.every(ms => new Date(ms).getHours() >= 8 && new Date(ms).getHours() < 23))
+  assert.equal(new Set(draws).size, draws.length)
+  assert.ok(!skips.some(([, why]) => ['awaiting-reply', 'owner-active'].includes(why)))
   assert.deepEqual(owner().reminders(), [])
   assert.deepEqual(owner().intentions(), [])
   now = at(20, 7, 59)
@@ -308,7 +302,8 @@ test('以沙盒为测试传输，模拟真实账号连续七天核对主动私�
   for (const note of ['带钥匙', '关窗']) assert.ok(owner().addReminder('2026-12-20 08:01', note).ok)
   const started = Promise.withResolvers()
   const pending = Promise.withResolvers()
-  ctx.llm.generate = () => {
+  ctx.llm.generate = ({ text }) => {
+    if (text.includes('精确预约到点')) return text.includes('关窗') ? '<message>关窗呀</message>' : '<message>带钥匙呀</message>'
     started.resolve(true)
     return pending.promise
   }
@@ -332,7 +327,7 @@ test('以沙盒为测试传输，模拟真实账号连续七天核对主动私�
   const delivered = log.messages.filter((m) => m.at >= at(20) && m.direction === 'out')
   assert.deepEqual(
     delivered.map((m) => m.content).sort(),
-    ['提醒你：带钥匙', '提醒你：关窗'].sort(),
+    ['带钥匙呀', '关窗呀'].sort(),
   )
   for (const m of delivered) {
     assert.equal(m.at, at(20, 8, 1))

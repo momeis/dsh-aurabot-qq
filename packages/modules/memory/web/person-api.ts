@@ -1,7 +1,7 @@
 import React from '../../../../client/core/ui/react.ts'
 import { get, getCached, post } from '../../../../client/core/api/api.ts'
 
-export const MemoryAccounts = React.createContext({ bots: [], current: '' })
+export const MemoryAccounts = React.createContext({ bots: [], current: '', overview: false })
 export const PersonBot = React.createContext(null)
 
 export function usePersonApi() {

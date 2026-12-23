@@ -8,7 +8,7 @@ import { networkInterfaces } from 'node:os'
 import { normalize } from '../../src/core/config/state/normalize.ts'
 import { launcherNetwork } from '../../scripts/console-network.mjs'
 
-test('AuraBot 只注册自己的登录页，加载与卸载都保留宿主首页', async (t) => {
+test('旧登录地址只跳转到 DSH 控制台，加载与卸载都保留宿主首页', async (t) => {
   const host =
     Object.values(networkInterfaces())
       .flat()
@@ -37,13 +37,8 @@ test('AuraBot 只注册自己的登录页，加载与卸载都保留宿主首页
         return () => routes.delete(route.path)
       },
     },
-    get(key) {
-      assert.equal(key, 'connection')
-      return {
-        authorizeIndex() {
-          return true
-        },
-      }
+    get() {
+      assert.fail('跳转不需要重新认证 DSH 会话')
     },
     effect(fn) {
       const dispose = fn()
@@ -54,13 +49,22 @@ test('AuraBot 只注册自己的登录页，加载与卸载都保留宿主首页
   try {
     assert.deepEqual(listener.status(), { host, port })
     assert.equal(routes.get('/'), 'DSH')
-    assert.ok(routes.has('/aurabot/login'))
+    const legacy = routes.get('/aurabot/login')
+    const res = {
+      setHeader() {},
+      writeHead(status, headers) {
+        assert.equal(status, 302)
+        assert.equal(headers.Location, '/?aurabotTab=overview')
+      },
+      end(body) { assert.equal(body, undefined) },
+    }
+    legacy.handler({ method: 'GET' }, res)
     if (host !== '127.0.0.1') {
       const base = 'http://127.0.0.1:' + port
       const response = await fetch(base + '/aurabot/login', { redirect: 'manual' })
       assert.equal(
         response.headers.get('location'),
-        'http://' + host + ':' + port + '/aurabot/login',
+        'http://' + host + ':' + port + '/?aurabotTab=overview',
       )
       assert.equal((await fetch(base + '/connect', { redirect: 'manual' })).status, 404)
     }

@@ -2,7 +2,7 @@ import { recordHarnessSession } from '../session/ownership.ts'
 import { openHarnessSession } from '../session/reset-guard.ts'
 import { randomUUID } from 'node:crypto'
 import { currentToolRequest } from './plugin-turn.ts'
-import { guardChild, stopChildJobs, workerTool } from './policy.ts'
+import { guardChild, hostProgram, stopChildJobs, workerTool } from './policy.ts'
 import { fullHost } from '../../../../src/core/config/permissions.ts'
 
 export interface SubagentDeps {
@@ -76,12 +76,12 @@ export function createSubagent({
       const cfg = getConfig()
       return !disposed && cfg.enabled && fullHost(cfg) &&
         capabilitiesOf(moduleId)?.includes('plugin-internals') &&
-        (origin ? origin.authorized() : cfg.subagentBackground === true)
+        origin?.authorized() === true
     }
     if (!allowed()) {
       throw Object.assign(
         new Error(
-          '插件委派需要本轮主人授权的请求，后台任务须开启「允许插件无人值守委派」',
+          '插件委派需要本轮可核验的发起人及委派和本机权限',
         ),
         { code: 'OWNER_REQUIRED' },
       )
@@ -111,9 +111,11 @@ export function createSubagent({
     const ac = new AbortController()
     active.set(ac, allowed)
     const childId = randomUUID()
+    const visible = (tool: string) => !ac.signal.aborted && allowed() && (workerTool(tool) || hostProgram(tool))
     const guard = {
       chatId: '',
-      allow: (tool: string) => !ac.signal.aborted && allowed() && workerTool(tool),
+      visible,
+      allow: visible,
       prepare: () => !ac.signal.aborted && allowed(),
     }
     const unregister = [guardChild(childId, guard)]

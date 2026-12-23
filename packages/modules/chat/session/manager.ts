@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { privacyScope } from '../../../../src/chat/memory-sharing.ts'
 import { activeProfile } from '../../../../src/core/service/profile-scope.ts'
 import { scopeOfRoom } from '../../../../src/core/bot/room.ts'
 import { requireModel } from '../../../../src/core/llm/availability.ts'
@@ -341,16 +343,23 @@ export function createSessionManager({
 
     const mode = cfg.debug ? 'debug' : 'live'
     const account = accountFor(chat)
+    // 正式和调试会话已按 mode 分开保存。私聊放行名单只影响私聊，不能重置群会话。
+    const inboundAccess = chat.kind === 'group' && cfg.inboundAccess
+      ? { ...cfg.inboundAccess, privateUsers: [] }
+      : cfg.inboundAccess
+    const privacy = createHash('sha256')
+      .update(privacyScope({ ...cfg, debug: false, inboundAccess }))
+      .digest('hex')
     const sameLevel = Boolean(
       entry &&
-      (!entry.account || sameProfile(entry.account, account)) &&
+      entry.privacy === privacy && entry.account?.selfId === account.selfId && sameLogin(entry.account, account) &&
       entry.preset === preset &&
       entry.level === level,
     )
     const prevMode = (entry && entry.mode) || 'live'
     const profilePersona = activeProfile()?.persona || ''
     const priorPersona = entry?.personas?.[mode]?.id || entry?.personaId
-    const switched = (profilePersona || entry?.profilePersona) && priorPersona !== pnow()
+    const switched = !!entry && (entry.privacy !== privacy || entry.account?.selfId !== account.selfId || priorPersona !== pnow())
     const remembered = sameLevel && !switched
       ? (entry.sessions && entry.sessions[mode]) || (prevMode === mode ? entry.sessionId : '')
       : ''
@@ -405,12 +414,13 @@ export function createSessionManager({
           ...rec,
           account,
           updatedAt: Date.now(),
+          privacy,
           profilePersona,
           personaId: persona.id,
-          personas: { ...rec.personas, [mode]: persona },
+          personas: { ...(sameLevel && !switched ? rec.personas : {}), [mode]: persona },
           sessionId: sid,
           mode,
-          sessions: { ...(rec.sessions || {}), [mode]: sid },
+          sessions: { ...(sameLevel && !switched ? rec.sessions : {}), [mode]: sid },
           preset,
           level,
           title: rec.title || titleFor(chat),

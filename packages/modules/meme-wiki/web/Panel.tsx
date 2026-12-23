@@ -347,7 +347,8 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
             />
           </BoundField>
         </Row>
-        <Row label="云端同步与导入" hint={statsHint}>
+        <div className="ab-grid">
+          <div><strong>云端同步与导入</strong><div className="ab-muted ab-small">{statsHint}</div></div>
           <div className="ab-flex" style={{ flexWrap: 'wrap', gap: 8 }}>
             <Btn kind="primary" small disabled={syncing} onClick={() => void triggerSync(false)}>
               {syncing ? '同步中…' : '增量同步 cnmeme.wiki'}
@@ -370,7 +371,7 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
               />
             </label>
           </div>
-        </Row>
+        </div>
       </Card>
 
       <Card

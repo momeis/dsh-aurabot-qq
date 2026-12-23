@@ -16,7 +16,7 @@ import {
 import { Btn, Card, Empty, Row, Seg, Select, cx } from '../../../../client/core/ui/ui.ts'
 import { InsightCard } from './MemoryCards.tsx'
 
-function BotPersonaMemory({ toast, children = null }) {
+function BotPersonaMemory({ toast, children = null, page = 'wall' }) {
   const [bots, setBots] = useState([])
   const [key, setKey] = useState('')
   useEffect(() => {
@@ -24,33 +24,37 @@ function BotPersonaMemory({ toast, children = null }) {
       if (r.ok) setBots(r.bots)
     })
   }, [])
-  const current = key || bots.find((b) => b.isDefault)?.key || ''
+  const visible = key ? bots.filter(b => b.key === key) : bots
   return (
-    <PersonBot.Provider value={bots.find((b) => b.key === key)}>
+    <>
       {bots.length > 0 && (
         <Card>
-          <Row label="查看机器人档案">
+          <Row label="查看机器人档案" hint={!key && bots.length > 1 && page === 'entries' ? '选择具体机器人可新增、导入和整理记忆。' : undefined}>
             <Select
               value={key}
               onChange={setKey}
               options={[
-                { value: '', label: '默认机器人' },
+                { value: '', label: '全部机器人' },
                 ...bots.map((b) => ({ value: b.key, label: b.platform + ' · ' + b.botId })),
               ]}
             />
           </Row>
         </Card>
       )}
-      <MemoryAccounts.Provider value={{ bots, current }} key={current}>
-        {children || <PersonaMemory toast={toast} />}
-      </MemoryAccounts.Provider>
-    </PersonBot.Provider>
+      {(bots.length ? visible : [undefined]).map(bot => (
+        <PersonBot.Provider key={bot?.key || 'default'} value={bot}>
+          {!key && bots.length > 1 && <h3>{bot.platform} · {bot.botId}</h3>}
+          <MemoryAccounts.Provider value={{ bots, current: bot?.key || '', overview: !key && bots.length > 1 }}>
+            {children || <PersonaMemory toast={toast} page={page} />}
+          </MemoryAccounts.Provider>
+        </PersonBot.Provider>
+      ))}
+    </>
   )
 }
 
-function PersonaMemory({ toast }) {
+function PersonaMemory({ toast, page }) {
   const { post } = usePersonApi()
-  const [page, setPage] = useState('wall')
   const openCardsDir = async () => {
     const r = await post('/persona/cards/open', {})
     toast(r.message || (r.ok ? '已打开人物卡目录' : '打开失败'), r.ok ? 'ok' : 'err')
@@ -61,15 +65,6 @@ function PersonaMemory({ toast }) {
         className="ab-pm-head ab-flex"
         style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}
       >
-        <Seg
-          value={page}
-          onChange={setPage}
-          options={[
-            { value: 'wall', label: '人物墙' },
-            { value: 'chats', label: '群印象' },
-            { value: 'timeline', label: '时间轴' },
-          ]}
-        />
         <Btn small kind="ghost" onClick={openCardsDir}>
           打开人物卡目录
         </Btn>
@@ -1315,6 +1310,18 @@ function PersonaChatCard({ chat, toast, onChanged }) {
           ))}
         </div>
       ) : null}
+      {!!chat.glimpses?.length && (
+        <section className="ab-pm-glimpses">
+          <strong>短期话题见闻</strong>
+          {chat.glimpses.map(g => (
+            <div key={g.at + g.kind}>
+              <span className="ab-pm-chip">{g.kind === 'friend' ? '相处' : '话题'}</span>
+              <span>{g.text}</span>
+              <small>{timeAgo(g.at)}</small>
+            </div>
+          ))}
+        </section>
+      )}
       {chat.impression ? <div className="note">{chat.impression}</div> : null}
       <details className="ab-small">
         <summary>{`相处经验 ${(chat.insights || []).length} 条`}</summary>

@@ -63,7 +63,7 @@ function makeReact() {
   }
 }
 
-function loadPanel(tab = 'overview', archived = []) {
+function loadPanel(tab = 'overview', archived = [], failures = []) {
   const source = CLIENT()
   const script = new PanelScript(source, { filename: 'dist/client.js' })
   const store = new Map([['aurabot.tab', tab]])
@@ -89,6 +89,10 @@ function loadPanel(tab = 'overview', archived = []) {
         body: opts.body ? JSON.parse(opts.body) : null,
       })
       const path = url.replace('/aurabot/api', '')
+      if (failures[0]?.path === path) {
+        const { status } = failures.shift()
+        return { ok: false, status, json: async () => null }
+      }
       const payload = {
         '/panel/bootstrap': minimalBoot,
         '/panel/state': minimalSt,
@@ -175,7 +179,7 @@ function loadPanel(tab = 'overview', archived = []) {
     const raw = comp ? panelTest[comp](props || {}) : panelTest.AurabotPage()
     return { raw, tree: expand(raw) }
   }
-  return { panelTest, render, calls }
+  return { panelTest, render, calls, timeouts }
 }
 
 const text = (node) =>
@@ -320,6 +324,34 @@ test('AurabotPage 首帧（!ready 骨架）：不抛异常、返回元素树、�
   const { tree } = p.render()
   assert.ok(tree && typeof tree === 'object' && tree.type, '首帧要返回元素树')
   assert.match(text(tree), /正在读取面板/, '骨架帧要有加载占位文案')
+})
+
+test('DSH 认证短暂失效后无需刷新即可自动进入面板', async () => {
+  const panel = loadPanel('overview', [], [{ path: '/panel/bootstrap', status: 401 }])
+  panel.render()
+  await flush()
+  panel.timeouts.at(-1)()
+  await flush()
+  assert.match(text(panel.render().tree), /机器人账号/)
+})
+
+test('DSH 持续拒绝时停止自动重试，显示状态码并可手动恢复', async () => {
+  for (const [path, status] of [['/panel/bootstrap', 401], ['/panel/config', 403], ['/panel/state', 403]]) {
+    const panel = loadPanel('overview', [], Array(3).fill({ path, status }))
+    panel.render()
+    await flush()
+    for (let i = 0; i < 2; i++) {
+      panel.timeouts.at(-1)()
+      await flush()
+    }
+    const { tree } = panel.render()
+    assert.ok(text(tree).includes(path + ' 返回 HTTP ' + status))
+    assert.doesNotMatch(text(tree), /当前身份没有打开|正在读取面板/)
+    find(tree, (n) => n.type === 'button' && text(n) === '重试').props.onClick()
+    await flush()
+    assert.match(text(panel.render().tree), /机器人账号/)
+    assert.equal(panel.calls.filter(c => c.url.endsWith(path)).length, 4)
+  }
 })
 
 async function readyPanel(tab, archived = []) {

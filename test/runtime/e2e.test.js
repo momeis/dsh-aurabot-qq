@@ -2643,7 +2643,7 @@ test('主人委派子会话导入外部参考图，独立验收后将工作区�
   mock.push(priv(OWNER, text('导入并发送参考图验收。')))
   await until(() => reference.task)
   assert.ok(reference.task.ok, reference.task.message)
-  assert.ok(!reference.mainTools.includes('aura-tool-import_workspace_file'))
+  assert.ok(reference.mainTools.includes('aura-tool-import_workspace_file'), '自主选择允许主人直接导入，也可委派')
   const accepted = await until(() => fake.turns.slice(first).flatMap(t => t.toolCalls)
     .find(c => c.name === 'aura-tool-task' && c.args.action === 'accept'))
   assert.ok(accepted.result.ok, accepted.result.message)

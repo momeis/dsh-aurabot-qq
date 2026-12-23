@@ -78,7 +78,7 @@ export function SpeakUp({ st, draft, setDraft, toast }) {
   const reminders = [
     ...(current?.reminders || []).map((r) => ({
       ...r,
-      category: '预约提醒',
+      category: r.repeat === 'daily' ? '每天' : r.repeat === 'weekly' ? '每周' : '预约提醒',
       closePath: '/purpose/reminder/close',
     })),
     ...(current?.intentions || []).map((r) => ({
@@ -163,7 +163,7 @@ export function SpeakUp({ st, draft, setDraft, toast }) {
                 }}
               />
             </Row>
-            <Row label="多久没聊才找你（分钟）">
+            <Row label="建议间隔（分钟）" hint="距离上次聊天不足这个时间时，会提醒模型尽量不要打扰你，由模型决定是否开口。">
               {f.num('speakUp.idleMinutes', { min: 0, max: 1440 })}
             </Row>
             <Row label="两次之间隔（分钟）" hint="在这个范围里随机">
@@ -177,7 +177,7 @@ export function SpeakUp({ st, draft, setDraft, toast }) {
             </Row>
             <Row
               label="每天最多（次）"
-              hint="每位联系人单独计算尝试次数，填 0 表示不限。有些天会跳过寒暄。"
+              hint="每位联系人单独计算尝试次数，填 0 表示不限。今天已聊过时，机器人会根据人格决定是否继续联系。"
             >
               {f.num('speakUp.maxPerDay', { min: 0, max: 20 })}
             </Row>
@@ -219,11 +219,11 @@ export function SpeakUp({ st, draft, setDraft, toast }) {
         {target && (
           <Card
             title="预约与自主计划"
-            desc="主人预约的提醒按时送达。宽泛的提醒允许在聊天中提前完成，监督会根据最新进展跟进，最多发送三次。"
+            desc="预约、周期问候和自主计划到点后，模型结合人格和最近的聊天决定是否发送。宽泛的提醒允许在聊天中提前完成，监督会根据最新进展跟进，最多发送三次。"
           >
             <Row
               label="启用预约与自主计划"
-              hint="明确预约会在到点时直接发给你；机器人自己安排的跟进，可以到时再决定是否开口。"
+              hint="明确预约会提示模型优先履约。近期聊过、尚未回复等情况仅作为建议。"
             >
               {f.sw('speakUp.reminderEnabled')}
             </Row>

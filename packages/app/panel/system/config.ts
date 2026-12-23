@@ -191,11 +191,13 @@ export function registerConfigRoutes({
   route('/panel/pocket-enable', (req) => listener.enablePocket(req))
   route('/save', async (req) => {
     const body = await readBody(req)
-    for (const key of ['permissions', 'delegatedFiles']) {
+    const assistant = Object.hasOwn(body, '_assistantRevision')
+    for (const key of ['delegateAdminHost', 'subagentBackground', 'taskStrategy', 'permissionVersion']) delete body[key]
+    for (const key of ['permissions', 'delegatedFiles', 'timeZone']) {
       if (!Object.hasOwn(body, key)) continue
       if (isDeepStrictEqual(body[key], getConfig()[key])) delete body[key]
-      else if (Object.hasOwn(body, '_assistantRevision') || !listener?.canEditPermissions?.(req))
-        return saveEnvelope({ ok: false, message: '只有主人可以在控制台修改各级权限。' })
+      else if (assistant || !listener?.canEditPermissions?.(req))
+        return saveEnvelope({ ok: false, message: '只有主人可以在控制台修改权限或时区。' })
     }
     if (Object.hasOwn(body, 'delegatedFiles')) {
       const grants = fileGrants(body.delegatedFiles)
@@ -388,6 +390,14 @@ export function registerConfigRoutes({
         message: String(error.message || error),
       })
     }
+    // 旧配置没有服务端条目，补齐默认的停用状态不属于权限变更。
+    const serverSettings = (cfg: typeof before) => ({
+      module: { enabled: false, useBuiltin: false, ...cfg.modules?.['server-satori'] },
+      config: cfg.ext?.['server-satori'],
+    })
+    const serverChanged = !isDeepStrictEqual(serverSettings(before), serverSettings(next))
+    if (serverChanged && (assistant || !listener?.canEditPermissions?.(req)))
+      return saveEnvelope({ ok: false, message: '只有主人可以在控制台设置 Satori 服务端。' })
     const imageModuleEnabled = body.modules?.imagegen?.enabled ?? base.modules?.imagegen?.enabled
     if (
       body.modules?.imagegen?.enabled === true ||

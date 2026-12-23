@@ -469,8 +469,8 @@ function Autotelic({ st, draft, setDraft, toast }) {
           {pills}
         </div>
         <Row
-          label="允许后台会话指定 preset"
-          hint="开着她做事才带工具（fs 只读；无 shell、无聊天工具）；关着只「想」不动"
+          label="允许后台会话指定工具预设"
+          hint="仅对明确请求预设且允许使用工具的后台会话生效。自驱工作间不开放通用工具，保存笔记、联系主人等操作由框架核验后执行。"
         >
           {f.sw('ext.autotelic.presetIdOverride')}
         </Row>
@@ -615,7 +615,7 @@ function Autotelic({ st, draft, setDraft, toast }) {
             }
           />
         ) : (
-          <div className="ab-list">{tShown.map(taskLine)}</div>
+          <div className="ab-list ab-plan-rows">{tShown.map(taskLine)}</div>
         )}
       </Card>
       <Card title="节奏与预算" desc="上限是你定的；她能往下调，永远调不上来。">

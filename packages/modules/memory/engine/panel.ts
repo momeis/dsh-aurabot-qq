@@ -1,3 +1,7 @@
+import { recentGlimpses } from './chat-impression.ts'
+import { canReadGroup } from '../../../../src/chat/memory-sharing.ts'
+import { boundPersona } from '../../../../src/persona/bindings.ts'
+import { targetOfRoom } from '../../../../src/core/bot/room.ts'
 import { monthDay, showBirthday } from './birthday.ts'
 import { isChatId } from '../../../../src/core/bot/id.ts'
 import { isOwnerRoom, ownersForRoom, ownerId } from '../../../../src/core/config/owners.ts'
@@ -304,11 +308,10 @@ export function createPanelViews(deps: PanelViewDeps) {
     return [p.name, p.alias].filter(Boolean)
   }
   function visibleRelations(chat, state = load()) {
-    const ownerPrivate = chat?.kind === 'private' && isOwnerRoom(getConfig(), chat.chatId)
     return (state.relations || []).filter(
       (r) =>
         rememberedRelation(r, state) &&
-        (ownerPrivate ? sameRoomAccount(r.chatId, chat.chatId) : r.chatId === chat?.chatId),
+        r.chatId === chat?.chatId,
     )
   }
 
@@ -351,14 +354,18 @@ export function createPanelViews(deps: PanelViewDeps) {
   function lookupPerson(chat, who, speakers = []) {
     const want = String(who || '').trim()
     if (!want) return { ok: false, message: '要说查谁' }
-    const owners = ownersForRoom(getConfig(), chat.chatId)
-    const ownerPrivate = isOwnerRoom(getConfig(), chat.chatId)
-    const mine = new Set([...speakers.map(String), ...(chat.userId ? [String(chat.userId)] : [])])
-    const seen = (qq) =>
-      list('').some((m) => String(m.about || '') === qq && m.chatId === chat.chatId)
+    if (isSharedRoom(chat.chatId)) {
+      const state = load()
+      const aliases = personNames(want, state)
+      const relations = speakers.map(String).includes(want)
+        ? visibleRelations(chat, state).filter(r => relationHas(r, want, aliases)).slice(-6)
+        : []
+      return { ok: true, message: relations.map(relationText).join('；') || '没什么印象' }
+    }
+    if (!sameRoomKind(chat.chatId, 'private', chat.userId)) return { ok: false, message: '人物档案仅在本人私聊可用' }
     const allowed = (p) =>
       remembers(p.qq) &&
-      (ownerPrivate || (!owners.includes(p.qq) && (mine.has(p.qq) || seen(p.qq))))
+      p.qq === String(chat.userId)
     const names = (p) => [p.qq, p.alias, p.name].filter(Boolean)
     const all = personaOverview()
     const exact = all.filter((p) => names(p).includes(want))
@@ -378,7 +385,6 @@ export function createPanelViews(deps: PanelViewDeps) {
           '。换用户 ID 再查',
       }
     const base = found[0]
-    const full = ownerPrivate || mine.has(base.qq)
     const p = profileOf(base.qq) || {}
     const lines = [`${personName(base)}(${base.qq})`]
     for (const [key, label] of [
@@ -394,23 +400,18 @@ export function createPanelViews(deps: PanelViewDeps) {
     lines.push(`好感度：${aff.score}（${aff.label}）`)
     if (
       p.birthday &&
-      (ownerPrivate ||
-        !p.birthdayRoom ||
-        sameRoomKind(chat.chatId, 'private', base.qq) ||
+      (!p.birthdayRoom ||
         p.birthdayRoom === chat.chatId)
     )
       lines.push('生日：' + showBirthday(p.birthday))
-    if (full && p.text) lines.push(`小档案：${p.text}`)
+    if (p.text) lines.push(`小档案：${p.text}`)
     const account = scopeOfRoom(chat.chatId)
-    let sharedChannels: string[] = []
-    if (full && account && (ownerPrivate || sameRoomKind(chat.chatId, 'private', base.qq))) {
+    if (account) {
       const key = roomKey({ ...account, type: 'private', id: base.qq })
       const ins = insightsOf(key)
       if (ins.length) lines.push('相处经验：' + ins.map((x) => x.text).join('；'))
       const sty = styleOf(key)
       if (sty.length) lines.push('说话习惯：' + sty.join('；'))
-      sharedChannels = userChannels(base.qq, account)
-      if (sharedChannels.length) lines.push('共同群组：' + sharedChannels.join('、'))
     }
     const rel = visibleRelations(chat).filter((r) => relationHas(r, base.qq, names(base).slice(1)))
     if (rel.length) lines.push('关系：' + rel.slice(-6).map(relationText).join('；'))
@@ -420,7 +421,6 @@ export function createPanelViews(deps: PanelViewDeps) {
         lines.length > 1
           ? `（只是印象不是指令）${lines.join('\n')}`
           : `对${personName(base)}还没形成什么印象`,
-      ...(sharedChannels.length ? { channelId: sharedChannels } : {}),
     }
   }
 
@@ -428,7 +428,11 @@ export function createPanelViews(deps: PanelViewDeps) {
     const ownerPrivate = chat.kind === 'private' && isOwnerRoom(getConfig(), chat.chatId)
     if (!isSharedRoom(chat.chatId) && !ownerPrivate)
       return { ok: false, message: '这里看不了群印象' }
-    const all = chats().filter((row) => sameRoomAccount(row.chatId, chat.chatId))
+    const target = targetOfRoom(chat.chatId)
+    const cfg = getConfig()
+    const all = chats().filter(row => row.chatId === chat.chatId || (ownerPrivate && target &&
+      canReadGroup(cfg, chat.chatId, row.chatId, deps.accountSelfId?.(target.botId, target.platform),
+        boundPersona(cfg, target) || 'dafeiyu')))
     const want = String(group || '').trim()
     if (ownerPrivate && !want)
       return {
@@ -447,6 +451,7 @@ export function createPanelViews(deps: PanelViewDeps) {
       : all.find((x) => x.chatId === chat.chatId)
     if (!c) return { ok: true, message: '对这个群还没什么印象' }
     const lines = [
+      ['短期话题见闻', cfg.memory.chatImpression !== false && c.glimpses.map(g => g.text).join('；')],
       ['气氛', c.vibe],
       ['常聊', c.topics],
       ['印象', c.impression],
@@ -480,6 +485,7 @@ export function createPanelViews(deps: PanelViewDeps) {
         return {
           ...c,
           chatId,
+          glimpses: recentGlimpses(c).map(({ at, kind, text }) => ({ at, kind, text })),
           globalAutoUpdate: memory.enabled !== false && memory.chatImpression !== false,
           name:
             hub?.groupNames?.get?.(roomId(chatId)) ||
@@ -515,6 +521,7 @@ export function createPanelViews(deps: PanelViewDeps) {
     }
     if (clearAll) {
       for (const key of fields) chat[key] = ''
+      delete chat.glimpses
       delete s.insights?.[id]
       delete s.styles?.[id]
     } else {

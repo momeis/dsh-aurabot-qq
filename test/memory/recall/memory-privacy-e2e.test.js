@@ -239,7 +239,7 @@ test('F1：非主人私聊 prompt 不含主人私聊内容，本聊天记忆不�
   assert.match(prompt, /GUEST_PRIVATE_SAME_CHAT_CANARY/, '当前私聊产生的记忆不能丢')
 })
 
-test('F1：主人私聊仍能回忆全部（不受影响）', async () => {
+test('F1：主人私聊能回忆自己的消息，默认能读授权群的公共记忆', async () => {
   const turn = await nextTurn(() => mock.push(priv(OWNER, '密码 外卖 篮球 欠钱 周六 私事 500')))
   const prompt = promptOf(turn)
 
@@ -253,6 +253,7 @@ test('F1：主人私聊仍能回忆全部（不受影响）', async () => {
   assert.match(seen, /OWNER_ABOUT_GUEST_CANARY/)
   assert.match(seen, /OWNER_DIARY_CANARY/)
   assert.match(seen, /GROUP_555_PUBLIC_CANARY/)
+  assert.doesNotMatch(seen, /GUEST_PRIVATE_SAME_CHAT_CANARY|GROUP_556_CANARY/)
   assert.match(prompt, /OWNER_OWN_CANARY/, '主人私聊 prompt 里仍能看到自己的私密记忆')
   assert.match(prompt, /OWNER_DIARY_CANARY/, '主人私聊 prompt 仍带近期经历')
 })

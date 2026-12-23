@@ -8,7 +8,10 @@ parentPort.once('message', () => {
       getConfig: () => ({}),
       scope: { platform: 'qq', botId },
     })
-    store.archiveNamespace(botId)
+    store.updateMap((state) => {
+      state.chats['private:100#qq/' + botId] = { sessionId: botId }
+      return true
+    })
   }
 })
 parentPort.postMessage('ready')

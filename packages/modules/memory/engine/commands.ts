@@ -61,7 +61,7 @@ export function createCommands(deps: Record<string, any>) {
         chatId: chat.chatId,
       })
     }
-    bumpForgetVersion()
+    bumpForgetVersion(qq)
     const s = load()
     delete s.shortTerm?.[chat.chatId]
     let count = 0
@@ -117,6 +117,15 @@ export function createCommands(deps: Record<string, any>) {
       const kept = s.styles[key].filter((x) => !matchesMemoryKeyword(x, cmd.text))
       count += s.styles[key].length - kept.length
       s.styles[key] = kept
+    }
+    for (const room of Object.keys(s.chats || {})) {
+      const chatState = s.chats[room]
+      if (!chatState?.glimpses?.length || !sameRoomAccount(room, chat.chatId)) continue
+      chatState.glimpses = chatState.glimpses.filter(item => {
+        if (!item.speakers?.includes(qq) || !matchesMemoryKeyword(item.text, cmd.text)) return true
+        count++
+        return false
+      })
     }
     s.dirtyProfiles = { ...(s.dirtyProfiles || {}), [qq]: true }
     invalidateProfile(s, qq)

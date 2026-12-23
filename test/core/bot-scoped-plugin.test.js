@@ -1009,3 +1009,71 @@ test('前端适配器作用域入口：移除恢复默认按钮、替换为作�
   const afterClear = mergeFromPanel(savedBefore, { botOverrides: { 'bv-parse': null } })
   assert.equal(afterClear.botOverrides['bv-parse'], undefined)
 })
+
+test('隔离运行方案保留登录与人格边界，重启后遗忘覆盖未再次使用的分区', async t => {
+  const f = makeKernelFixture(t)
+  const database = await testDatabase(t)
+  const ref = { platform: 'qq', botId: 'work' }
+  const bot = { id: ref.botId, platform: ref.platform, selfId: 'first', status: 'online' }
+  const userId = '10002'
+  const chat = { kind: 'private', chatId: 'private:10002#qq/work', userId }
+  const cfg = normalize({ persona: { current: 'fish' }, memory: { enabled: true } })
+  let profile = ''
+  const services = new Map()
+  const dataDir = (...parts) => {
+    const path = join(f.dir, 'memory', ...parts)
+    mkdirSync(path, { recursive: true })
+    return path
+  }
+  const start = async () => {
+    const cache = new Map()
+    const callbacks = []
+    const svc = await applyMemory({
+      ...hostCtx({ hub: {}, bots: { get: () => bot, list: () => [bot] } }),
+      database, dataDir, config: cfg.memory, root: { config: cfg }, logger: silent, harness: {},
+      forBot(target, make, options) {
+        const key = JSON.stringify([target.platform, target.botId, ...(profile ? [profile] : [])])
+        const id = key + options.key
+        if (!cache.has(id)) {
+          const entry = make({ key, dataDir: () => dataDir('bots', 'qq', 'work', profile), config: cfg.memory })
+          cache.set(id, entry)
+          callbacks.push(() => options.dispose(entry))
+        }
+        return cache.get(id)
+      },
+      provide(name, service) { services.set(name, service) },
+      on(event, cb) { if (event === 'dispose') callbacks.push(cb) },
+      tool() {}, setInterval() {}, prompt: { section() {}, context() {}, append() {} },
+      private: () => ({ command() { return this }, alias() { return this },
+        description() { return this }, action() {}, middleware() {} }),
+      server: { get() {}, post() {} },
+    }, {})
+    return { svc, close: () => callbacks.reverse().forEach(cb => cb()) }
+  }
+  let instance = await start()
+  const store = () => instance.svc.forBot(ref)
+  const add = text => store().add({ text, about: userId, source: 'panel', chatId: chat.chatId })
+  const current = () => store().list('').filter(item => !item.invalidAt).map(item => item.text)
+  await add('我喜欢乌龙茶')
+  profile = 'music'
+  assert.deepEqual(current(), [])
+  await add('我喜欢乌龙茶和音乐')
+  bot.selfId = 'other'
+  assert.deepEqual(current(), [])
+  await add('另一个账号的乌龙茶')
+  instance.close()
+  bot.selfId = 'first'
+  profile = ''
+  instance = await start()
+  t.after(() => instance.close())
+  assert.deepEqual(current(), ['我喜欢乌龙茶'])
+  await instance.svc.handleCommand(chat, '忘掉乌龙茶', true)
+  assert.deepEqual(current(), [])
+  profile = 'music'
+  assert.deepEqual(current(), [])
+  bot.selfId = 'other'
+  assert.deepEqual(current(), ['另一个账号的乌龙茶'])
+  cfg.memory.enabled = false
+  assert.equal((await add('不应保存的新事实')).ok, false)
+  assert.equal(services.get('group-activity').brief(chat.chatId, 'other', 'fish'), '')
+})

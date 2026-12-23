@@ -143,7 +143,7 @@ test('11. 前端性能优化：移除顶层 :has(...)、星图去掉 ctx.filter 
   }
   const panelSrc = read('client/shell/Panel.tsx')
   assert.match(panelSrc, /data-saved=/)
-  assert.match(panelSrc, /data-sandbox=/)
+  assert.doesNotMatch(panelSrc, /data-sandbox=/, '独立的沙盒页面不应切换整个面板的布局')
   assert.match(panelSrc, /data-reduced-motion=/)
 
   const brandMarkSrc = read('client/core/ui/BrandMark.tsx')

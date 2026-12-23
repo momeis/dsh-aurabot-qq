@@ -2,7 +2,8 @@ import { botAccountKey } from '../../../src/core/bot/account-key.ts'
 import React, { useEffect, useRef, useState } from '../../core/ui/react.ts'
 import { Btn, Card, Select } from '../../core/ui/ui.ts'
 import { useModels } from '../../core/ui/ModelAvailability.tsx'
-import { get } from '../../core/api/api.ts'
+import { useConversations } from '../../core/ui/use-conversations.ts'
+import styles from './runtime-profiles.css'
 import { editBinding, profileKey, profileError, type RuntimeProfile } from '../../../src/core/config/runtime-profiles.ts'
 import { supportsAdapterScope } from './bot-scope-state.ts'
 
@@ -20,7 +21,6 @@ export function RuntimeProfiles({ st, draft, setDraft, openSettings }) {
   const [group, setGroup] = useState('')
   const [adding, add] = useState(false)
   const [detail, show] = useState(null as string | null)
-  const [directory, setDirectory] = useState({} as any)
   const settings = useRef(null)
   useEffect(() => {
     if (detail !== null) settings.current?.scrollIntoView({ block: 'nearest' })
@@ -31,23 +31,11 @@ export function RuntimeProfiles({ st, draft, setDraft, openSettings }) {
     (b.status === 'online' || profiles.some(p => p.bindings.some(r => r.botId === b.id && r.platform === b.platform))))
   const bot = bots.find(b => accountKey(b) === account)
   const online = bot?.status === 'online'
-  useEffect(() => {
-    if (!online) return
-    let disposed = false
-    setDirectory({})
-    const params = new URLSearchParams({ platform: bot.platform, botId: bot.id })
-    get('/group-roles/groups?' + params).then(result => {
-      if (!disposed) setDirectory({ ...result, account })
-    }).catch(() => {
-      if (!disposed) setDirectory({ account, message: '读取群聊失败，可以手动填写 ID。' })
-    })
-    return () => { disposed = true }
-  }, [account, online, bot?.selfId])
+  const directory = useConversations(online ? bot.platform : '', bot?.id, true)
   const header = <div className="ab-flex" style={{ justifyContent: 'space-between' }}>
     <strong>{bot ? bot.nickname || bot.selfId || bot.id : '选择机器人'}</strong>
     <div className="ab-flex">
       {bot && <Btn onClick={() => { choose(''); show(null); add(false); setGroup('') }}>切换机器人</Btn>}
-      <Btn onClick={() => openSettings('persona', '')}>角色库</Btn>
     </div>
   </div>
   if (!bot) return <Card>
@@ -69,7 +57,7 @@ export function RuntimeProfiles({ st, draft, setDraft, openSettings }) {
   const find = id => bindings.find(b => b.groupId === id)?.profile
   const base = find('')
   const current = detail === null ? undefined : find(detail)
-  const groups = directory.account === account ? directory.groups || [] : []
+  const groups = directory.rows
   const name = id => groups.find(g => g.id === id)?.name || id
   const label = id => (bot.nickname || bot.selfId || bot.id) + ' · ' + (id ? name(id) : '默认')
   const changeAt = (groupId, patch) => setDraft(prev => editBinding(prev,
@@ -110,7 +98,7 @@ export function RuntimeProfiles({ st, draft, setDraft, openSettings }) {
         options={choices([option('', '继承' + (title ? ' · ' + title : id ? '机器人默认' : '人格设置')),
           ...personas.map(p => option(p.id, p.name || p.id))], value)}
         onChange={persona => changeAt(id, { persona })} />
-      <Btn onClick={() => edit(id)}>设置</Btn>
+      <Btn title={id ? name(id) + ' · 独立设置' : '机器人默认设置'} onClick={() => edit(id)}>设置</Btn>
     </div>
   }
   const modules = st.modules || []
@@ -129,6 +117,7 @@ export function RuntimeProfiles({ st, draft, setDraft, openSettings }) {
   const validation = profileError(profiles)
   const available = groups.filter(g => !find(g.id))
   return <>
+    <style>{styles}</style>
     <Card>
       {header}
       <div style={{ ...grid, marginTop: 20 }}><strong>默认角色</strong>{role('')}</div>
@@ -138,43 +127,43 @@ export function RuntimeProfiles({ st, draft, setDraft, openSettings }) {
       <div className="ab-grid">
         <div style={grid}><strong>群聊</strong><strong>使用角色</strong></div>
         {bindings.filter(b => b.groupId).map(({ groupId }) => <div style={grid} key={groupId}>
-          <span style={{ overflowWrap: 'anywhere' }}>{name(groupId)}{name(groupId) !== groupId && <small> · {groupId}</small>}</span>
+          <span style={{ overflowWrap: 'anywhere' }}>{name(groupId)}</span>
           {role(groupId)}
         </div>)}
         {adding ? <>
           <div className="ab-flex">
-            {!!available.length && <Select ariaLabel="选择群聊" value={group}
-              options={[option('', '选择群聊'), ...available.map(g => option(g.id, g.name ? g.name + ' · ' + g.id : g.id))]}
-              onChange={setGroup} />}
-            <input className="ab-input" aria-label="群聊或频道 ID" placeholder="群聊或频道 ID" value={group}
-              onChange={e => setGroup(e.target.value)} />
-            <Btn disabled={!group.trim() || !!find(group.trim())} onClick={() => {
-              changeAt(group.trim(), {}); setGroup(''); add(false)
+            <Select ariaLabel="选择群聊" value={group} width="min(100%, 380px)"
+              disabled={!available.length} placeholder={directory.loading ? '正在读取…' : available.length ? '选择群聊或频道' : '暂无可分配的群聊或频道'}
+              options={available.map(g => ({ value: g.id, label: g.name || g.id, desc: g.id }))}
+              onChange={setGroup} />
+            <Btn small disabled={!online || directory.loading} onClick={directory.refresh}>刷新</Btn>
+            <Btn disabled={!available.some(g => g.id === group)} onClick={() => {
+              changeAt(group, {}); setGroup(''); add(false)
             }}>添加</Btn>
-            <Btn onClick={() => add(false)}>取消</Btn>
+            <Btn onClick={() => { add(false); setGroup('') }}>取消</Btn>
           </div>
           {group.trim() && find(group.trim()) && <small>该群已分配角色。</small>}
-          {directory.account === account && directory.message && <small>{directory.message}</small>}
-        </> : <div><Btn onClick={() => add(true)}>＋ 分配角色</Btn></div>}
+          {directory.message && <small>{directory.message}</small>}
+        </> : <div><Btn disabled={!online} onClick={() => add(true)}>＋ 分配角色</Btn></div>}
         {validation && <small role="alert">{validation}</small>}
       </div>
     </Card>
     {current && <div ref={settings}><Card title={detail ? name(detail) + ' · 独立设置' : '机器人默认设置'}>
-      <div className="ab-grid">
-        <label>聊天模型<Select ariaLabel="聊天模型" value={modelValue}
+      <div className="ab-profile-settings">
+        <div className="ab-profile-row"><span>聊天模型</span><Select width="100%" ariaLabel="聊天模型" value={modelValue}
           options={choices([option('', '继承原模型设置'), ...(list || []).map(m => option(m.provider + '::' + m.model, m.model + ' · ' + m.provider))], modelValue)}
-          onChange={changeModel} /></label>
-        <label>内置 HTTP 代理<input className="ab-input" value={current.proxy} placeholder="留空继承，例如 http://127.0.0.1:7890"
+          onChange={changeModel} /></div>
+        <label className="ab-profile-row"><span>内置 HTTP 代理</span><input className="ab-input" value={current.proxy} placeholder="留空继承，例如 http://127.0.0.1:7890"
           onChange={e => change({ proxy: e.target.value.trim() })} /></label>
         <small>社区 HTTP 服务请在对应插件中配置代理。只对通过框架 HTTP 服务发起的请求生效。</small>
         <details><summary>更换服务提供方</summary>
-        <div className="ab-grid">
+        <div className="ab-profile-providers">
         {[...new Set<string>([...services.map(s => s.name), ...Object.keys(current.services)])].map(name => {
           const service = services.find(s => s.name === name)
           const value = current.services[name] || ''
           const label = name === 'voice' ? '语音服务' : name === 'http' ? 'HTTP 服务' : name
-          return <label key={name}>{label}
-            <Select ariaLabel={label} value={value}
+          return <div key={name} className="ab-profile-row"><span>{label}</span>
+            <Select width="100%" ariaLabel={label} value={value}
               options={choices([option('', '继承 · ' + display((detail && base?.services[name]) || service?.defaultProvider || '插件默认')),
                 ...(service?.providers || []).map(id => option(id, display(id)))], value)}
               onChange={id => {
@@ -183,12 +172,12 @@ export function RuntimeProfiles({ st, draft, setDraft, openSettings }) {
                 else delete services[name]
                 change({ services })
               }} />
-          </label>
+          </div>
         })}
         </div></details>
         <details><summary>独立插件数据（{current.isolate.length}）</summary>
           <p>勾选后单独使用所选插件的缓存和目录。插件自行管理的数据库及文件仍由插件决定是否共享。</p>
-          <div className="ab-grid">{modules.filter(m => supportsAdapterScope(m)).map(m =>
+          <div className="ab-profile-checks">{modules.filter(m => supportsAdapterScope(m)).map(m =>
             <label key={m.id}><input type="checkbox" checked={current.isolate.includes(m.id)}
               onChange={e => change({ isolate: e.target.checked ? [...current.isolate, m.id] : current.isolate.filter(id => id !== m.id) })}/>
               {m.name || m.id}</label>)}</div>

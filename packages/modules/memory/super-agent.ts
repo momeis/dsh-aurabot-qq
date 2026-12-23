@@ -2,10 +2,10 @@ import type { Database } from 'minato'
 import { bindDatabaseStore } from '../../../src/core/store/database-binding.ts'
 import { importLegacyTables } from '../../../src/core/store/migrations/sqlite.ts'
 import type { SendEvent } from '../../../src/core/bot/send-events.ts'
-import { roomOf } from '../../../src/core/bot/room.ts'
+import { roomOf, roomKey } from '../../../src/core/bot/room.ts'
 import { formatLocalTimestamp } from '../../../src/core/support/time/local-clock.ts'
 import {
-  authorizedGroup,
+  canReadGroup, sharedGroup,
   receivesGroupMemory,
   sharingMode,
   type SharingPolicy,
@@ -16,6 +16,7 @@ import { tokenize } from '../../../src/chat/memory-text.ts'
 type Source = {
   platform: string
   botId: string
+  type?: string
   channelId?: string
   messageId?: string
   selfId?: string
@@ -76,7 +77,7 @@ export function createSuperAgent(
       !bot.selfId ||
       !messageId ||
       target.type === 'private' ||
-      !authorizedGroup(cfg, platform, botId, target.id)
+      !sharedGroup(cfg, roomKey(target), bot.selfId, persona)
     )
       return
     const body = redact(
@@ -93,7 +94,7 @@ export function createSuperAgent(
       bot: botId,
       account: bot.selfId,
       persona,
-      channel: target.id,
+      channel: roomKey(target),
       message: messageId,
     }
     const at = now()
@@ -105,7 +106,7 @@ export function createSuperAgent(
     })
     if (at - state.sweep >= 3600000) state.sweep = at
   }
-  async function recall(chatId: string, selfId: string, _persona: string, query: string) {
+  async function recall(chatId: string, selfId: string, persona: string, query: string) {
     const cfg = config()
     const room = roomOf(chatId)
     if (!enabled(cfg) || !query?.trim() || !room || !selfId || !receivesGroupMemory(cfg, chatId))
@@ -116,15 +117,19 @@ export function createSuperAgent(
     const filter = {
       platform,
       bot: botId,
+      account: selfId,
+      persona,
       delivered: { $gt: now() - day },
     }
     const sources = await state.db.select('memory_group_reply', filter).groupBy('channel').execute()
-    const channels = sources
-      .map((row) => row.channel)
-      .filter(
-        (id) =>
-          (room.kind === 'private' || room.id !== id) && authorizedGroup(cfg, platform, botId, id),
-      )
+    // Only these rows have already been restricted by platform, bot, login and persona.
+    const readable = (channel: string) => {
+      if (!channel) return false
+      const key = roomOf(channel) ? channel : !/^(group|private|channel):/.test(channel)
+        ? roomKey({ platform, botId, type: 'group', id: channel }) : ''
+      return canReadGroup(config(), chatId, key, selfId, persona)
+    }
+    const channels = sources.map(row => row.channel).filter(readable)
     if (!channels.length) return ''
     const observations = await state.db.get(
       'memory_group_reply',
@@ -139,6 +144,7 @@ export function createSuperAgent(
     const followUp =
       /^(那|所以|然后|刚才|刚刚|这个|那个|这事|几点|什么时候|在哪里|在哪|谁去)/u.test(query.trim())
     const matches = observations
+      .filter(row => readable(row.channel))
       .map((row) => {
         const tokens = new Set(tokenize(row.body))
         const score = [...words].filter((word) => tokens.has(word)).length
@@ -148,7 +154,7 @@ export function createSuperAgent(
       .sort((a, b) => b.score - a.score || b.row.delivered - a.row.delivered)
       .slice(0, 4)
       .map(({ row }) => ({
-        群: row.channel,
+        群: roomOf(row.channel)?.id ?? row.channel,
         当时的人格: row.persona,
         时间: formatLocalTimestamp(row.delivered),
         发言: row.body,
@@ -162,11 +168,15 @@ export function createSuperAgent(
   async function invalidate(source: Source) {
     if (closed || !source.messageId || !source.channelId || !source.selfId) return
     const state = await store()
+    const kinds = (['group', 'channel'] as const).filter(type => !source.type || source.type === type)
+    const channels = kinds.map(type => roomKey({ ...source, type, id: source.channelId! }))
+    if (kinds.includes('group')) channels.push(source.channelId)
+    if (!channels.length) return
     await state?.db.remove('memory_group_reply', {
       platform: source.platform,
       bot: source.botId,
       account: source.selfId,
-      channel: source.channelId,
+      channel: channels,
       message: source.messageId,
     })
   }

@@ -166,8 +166,8 @@ test('沙盒适配器产物可独立加载页面、收发消息并回放附件',
         )
         await page.click('#add-user')
         await page.waitForFunction(() => {
-          const active = document.querySelector('#conversations .im-conv-item.is-active')
-          return active && active.dataset.kind === 'private' && active.dataset.userId !== 'admin'
+          const active = document.querySelector('#conversations .friend-body[aria-current=true]')?.value
+          return active && active !== 'admin'
         })
         await online()
         await page.type('#text', '/')
@@ -197,6 +197,10 @@ test('沙盒适配器产物可独立加载页面、收发消息并回放附件',
             [...document.querySelectorAll('#log img')].some((img) => img.naturalWidth > 0),
           )
         await loadedImage()
+        await page.click('#log img')
+        await page.waitForFunction(() => document.querySelector('dialog.ab-original[open] img')?.naturalWidth > 0)
+        await page.keyboard.press('Escape')
+        await page.waitForSelector('dialog.ab-original', { hidden: true })
         await page.reload(navigation)
         await online()
         await checkReply('private')

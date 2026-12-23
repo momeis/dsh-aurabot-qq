@@ -21,6 +21,34 @@ function object(value: unknown): value is Settings {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
+export const defaultInputWait = {
+  mode: 'adaptive' as 'fixed' | 'adaptive' | 'off',
+  quietSec: 5,
+  incompleteSec: 15,
+  threshold: 0.8,
+}
+
+function waitPatch(raw: unknown) {
+  const patch: Partial<typeof defaultInputWait> = {}
+  if (!object(raw)) return patch
+  if (['fixed', 'adaptive', 'off'].includes(raw.mode)) patch.mode = raw.mode
+  for (const key of ['quietSec', 'incompleteSec', 'threshold'] as const) {
+    const v = raw[key]
+    const n = typeof v === 'string' && v.trim() ? Number(v) : v
+    if (Number.isFinite(n))
+      patch[key] = key === 'threshold'
+        ? Math.max(0, Math.min(1, n))
+        : Math.max(1, Math.min(key === 'quietSec' ? 15 : 30, n))
+  }
+  return patch
+}
+
+export function normalizeInputWait(raw: unknown) {
+  const wait = { ...defaultInputWait, ...waitPatch(raw) }
+  wait.incompleteSec = Math.max(wait.quietSec, wait.incompleteSec)
+  return wait
+}
+
 export function inputWaitLimit(value: unknown, fallback: number): number {
   const seconds =
     typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN
@@ -48,8 +76,9 @@ export function normalizeRoomSettings(value: unknown) {
       })
       .map(([key, patch]) => {
         const { merge: retired, ...settings } = patch
-        if (object(settings.chat) && Object.hasOwn(settings.chat, 'maxInputWaitSec')) {
+        if (object(settings.chat)) {
           const chat = { ...settings.chat }
+          if (Object.hasOwn(chat, 'inputWait')) chat.inputWait = waitPatch(chat.inputWait)
           const limit = inputWaitLimit(chat.maxInputWaitSec, NaN)
           if (Number.isFinite(limit)) chat.maxInputWaitSec = limit
           else delete chat.maxInputWaitSec
@@ -128,6 +157,8 @@ export function roomSettings<T extends Settings>(base: T, key?: string): T {
   const result: Settings = { ...base }
   for (const key of sections)
     if (object(patch[key])) result[key] = apply(base[key] || {}, patch[key])
+  if (patch.chat?.inputWait && result.chat)
+    result.chat.inputWait = normalizeInputWait(result.chat.inputWait)
   if (object(result.files) && object(base.files))
     result.files = { ...result.files, maxMB: base.files.maxMB }
   if (object(patch.group) && key && object(base.group?.overrides)) {

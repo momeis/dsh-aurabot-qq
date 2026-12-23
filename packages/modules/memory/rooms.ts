@@ -40,7 +40,7 @@ export function roomMemory(
     return db
   })
 
-  const scope = ({ room, user }: Where) => ({ room, user })
+  const scope = ({ room, persona, user }: Where) => ({ room, persona, user })
   async function recall(w: Where, query: string, limit: number) {
     if (closed || !enabled() || limit <= 0) return []
     const db = await store()

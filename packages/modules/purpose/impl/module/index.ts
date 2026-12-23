@@ -1,5 +1,5 @@
 import { existsSync, renameSync } from 'node:fs'
-import { followUpStatus, pendingSocialText } from './follow-up.ts'
+import { contactHint, followUpStatus } from './follow-up.ts'
 import { isOn } from '../../../../../src/core/config/state/switch.ts'
 import {
   ownerRoom,
@@ -28,7 +28,6 @@ import {
   ensurePurposeSchedule,
   planNextFire,
   evaluatePurposeTick,
-  socialSkipReason,
   markPurposeDelivered,
   markPurposeSkip,
   applyPurposeOutcome,
@@ -143,16 +142,15 @@ export function createPurpose({
     purposeDir,
     channel,
     quiet: () => inQuietHours(Date.now(), purposeConfig(getConfig())),
-    intentionSkip: (greeting, now) => {
+    contactAdvice: () => {
+      const now = Date.now()
       const config = purposeConfig(getConfig())
       const state = loadState(config, now)
       observeInbound(state, '')
-      const reason = inQuietHours(now, config)
-        ? 'quiet'
-        : socialSkipReason(state, now, socialRandom, greeting)
-      if (reason) markPurposeSkip(state, { now, reason })
-      saveState(state)
-      return reason
+      return [
+        contactHint(channel?.recent() || [], now, state.lastInboundAt, config.idleThresholdMs, state.lastSentAt),
+        inQuietHours(now, config) ? '现在是安静时段，除明确预约外建议保持沉默。' : '',
+      ].filter(Boolean).join('')
     },
     noteSocialDelivery: () => {
       const state = loadState(purposeConfig(getConfig()))
@@ -463,6 +461,8 @@ export function createPurpose({
     return [
       `你是「${selfName(cfg)}」。`,
       body,
+      contactHint(channel?.recent() || [], now, state.lastInboundAt, config.idleThresholdMs, state.lastSentAt),
+      state.socialDay === 'rest' ? '今天可以少主动打扰对方，是否开口由你按人格决定。' : '',
       selected?.kind === 'memory-follow-up' ? followUpHint(ctx.followUp) : '',
     ]
       .filter(Boolean)
@@ -533,7 +533,7 @@ export function createPurpose({
         nextFireAt: planNextFire({
           now,
           config,
-          lastRunAt: state.lastRunAt,
+          lastRunAt: now,
           countToday: state.countToday,
           replyHours: state.replyHours,
           replyWeekday: state.replyWeekday,
@@ -560,32 +560,14 @@ export function createPurpose({
     const picked = suggestion?.purpose ? suggestion : select(ctx.seeds, ctx.goals, state.pending)
     state.lastMaterialCount = ctx.materials.items.length
     state.lastCandidateCount = picked.candidates.length
-    if (!picked.purpose) {
-      markPurposeSkip(state, {
-        now,
-        reason: 'no-candidate',
-        nextFireAt: planNextFire({
-          now,
-          config,
-          lastRunAt: state.lastRunAt,
-          countToday: state.countToday,
-          replyHours: state.replyHours,
-          replyWeekday: state.replyWeekday,
-        }),
-      })
-      saveState(state, friend)
-      log.info?.(`目的（${reason}）：这轮没选出目的，改约下一次`)
-      return { outcome: 'skipped-no-candidate' }
-    }
-
     if (
-      channel &&
+      picked.purpose && channel &&
       followUpStatus(
         channel.recent(),
         picked.purpose.evidence || picked.purpose.text,
         picked.purpose.at || 0,
         now,
-      )
+      ) === 'declined'
     ) {
       markPurposeSkip(state, {
         now,
@@ -593,7 +575,7 @@ export function createPurpose({
         nextFireAt: planNextFire({
           now,
           config,
-          lastRunAt: state.lastRunAt,
+          lastRunAt: now,
           countToday: state.countToday,
           replyHours: state.replyHours,
           replyWeekday: state.replyWeekday,
@@ -603,7 +585,7 @@ export function createPurpose({
       return { outcome: 'skipped-topic-closed' }
     }
 
-    const care = upcoming && picked.purpose.sourceId === upcoming.id
+    const care = upcoming && picked.purpose?.sourceId === upcoming.id
     if (care && !claimCare(upcoming.id)) {
       // The reminder may already have been claimed by another path (for example
       // the appointment tick). Keep the purpose room moving instead of leaving
@@ -621,7 +603,7 @@ export function createPurpose({
       return { outcome: 'skipped-care-claimed', nextFireAt }
     }
     const careInstruction = care
-      ? '\n这是明天的安排，可以自然关心一句或保持沉默。正式提醒尚未到点，仍会按预约单独发送。'
+      ? '\n这是明天的安排，可以自然关心一句或保持沉默。正式提醒尚未到点，到点会有单独的决策机会。'
       : ''
     const prompt =
       promptFor(
@@ -643,7 +625,7 @@ export function createPurpose({
     let genError = null
     const inChat = !channel && typeof hub.runTurnInChat === 'function'
     try {
-      log.info?.(`目的（${reason}）：${picked.purpose.text}`)
+      log.info?.(`目的（${reason}）：${picked.purpose?.text || '结合近期对话自主判断'}`)
       if (channel) {
         raw = await channel.generate(prompt, draftTurn)
       } else if (inChat) {
@@ -680,39 +662,23 @@ export function createPurpose({
       log.warn?.('目的：生成出错：', error?.message)
     }
     const memo = parsePurposeMemo(raw)
-    const draft = cleanPurposeMessages(
+    const text = cleanPurposeMessages(
       raw,
       { warn: (message) => log.warn?.(`目的：${message}`) },
       getConfig(),
     )
     let outcome
     const recent = channel?.recent() || []
-    const text = pendingSocialText(
-      recent,
-      draft,
-      0,
-      Date.now(),
-      channel || friend ? 0 : hub.lastOwnerChatAt,
-    )
     observeInbound(state, friend)
     const finishedAt = Date.now()
     ensurePurposeDay(state, finishedAt)
-    const skip = force
-      ? ''
-      : inQuietHours(finishedAt, config)
-        ? 'quiet'
-        : socialSkipReason(state, finishedAt, socialRandom)
-    const topicClosed = Boolean(
-      draft &&
-        (!text ||
-          (channel &&
-            followUpStatus(
-              recent,
-              picked.purpose.evidence || picked.purpose.text,
-              picked.purpose.at || 0,
-              Date.now(),
-            ))),
-    )
+    const skip = !force && inQuietHours(finishedAt, config) ? 'quiet' : ''
+    const topicClosed = picked.purpose && channel && followUpStatus(
+      recent,
+      picked.purpose.evidence || picked.purpose.text,
+      picked.purpose.at || 0,
+      finishedAt,
+    ) === 'declined'
     if (skip) markPurposeSkip(state, { now: finishedAt, reason: skip })
     if (skip || !text || topicClosed) {
       outcome = genError ? 'failed' : 'silent'
@@ -734,7 +700,7 @@ export function createPurpose({
         return { outcome: 'unavailable' }
       }
       if (channel) {
-        const sent = await channel.send(text, false, 'purpose', draftTurn).catch((error) => {
+        const sent = await channel.send(text, 'purpose', draftTurn).catch((error) => {
           log.warn('主动投递失败', error.message)
           return false
         })
@@ -765,7 +731,7 @@ export function createPurpose({
         }
       }
     }
-    const following = picked.purpose.kind === 'memory-follow-up'
+    const following = picked.purpose?.kind === 'memory-follow-up'
     if (following && outcome === 'sent') memoryOf()?.markFollowUpAsked?.(ctx.followUp.id)
 
     applyPurposeOutcome(state, {
@@ -877,7 +843,6 @@ export function createPurpose({
     chatIdOf,
     nudgeFile,
     recentInbound,
-    socialRandom,
     getConfig,
     hub,
     log,
@@ -918,7 +883,6 @@ export function createPurpose({
       friendOk: true,
       budgetBlocked: false,
       socialRandom,
-      ownerIdleMs: now - lastPrivateAt(cfg, friend),
     }
     const verdict = evaluatePurposeTick({ now, config, state, env })
     if (verdict.action !== 'run') {

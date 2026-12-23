@@ -4,6 +4,7 @@ import { select, toText } from '../../../core/message/element/element.ts'
 import { fencedParts } from './code-fences.ts'
 import { splitReplyMessages } from './messages.ts'
 import { stripMoodTags } from './mood-tag.ts'
+import { stripGlimpses } from './glimpse.ts'
 import { stripAffinityTags } from './affinity-tag.ts'
 import { decodeEntities, parse } from '../../../core/message/element/parse.ts'
 import {
@@ -33,7 +34,7 @@ function normalizeParamTags(text) {
 }
 
 export function parseReply(text, options) {
-  const source = stripAffinityTags(stripMoodTags(stripRetiredFaces(String(text || ''))))
+  const source = stripAffinityTags(stripMoodTags(stripRetiredFaces(stripGlimpses(String(text || '')))))
   const forwarded = options?.modelReply ? source : normalizeParamTags(source)
 
   const clean = cleanOutboundText(forwarded, options)

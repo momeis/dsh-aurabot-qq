@@ -67,9 +67,10 @@ function setup(t, { subagents, capabilities, config } = {}) {
     cleanupDir(root)
   })
 
-  const run = (prompt = '任务书', opts = {}) =>
+  const raw = (prompt = '任务书', opts = {}) =>
     hub.subagentFor('phone')('手机逛逛', '手机逛逛', prompt, opts)
-  return { fake, hub, calls, disposed, cfg, run }
+  const run = (...args) => withToolRequest('owner', () => true, () => raw(...args))
+  return { fake, hub, calls, disposed, cfg, run, raw }
 }
 
 test('插件按当前请求授权，无人值守开关不放行群友，撤权打断运行中的委派', async t => {
@@ -80,10 +81,10 @@ test('插件按当前请求授权，无人值守开关不放行群友，撤权�
       return {result:new Promise(()=>{}), dispose(){}}
     },
   }})
-  await assert.rejects(withToolRequest('guest', () => false, s.run), {code:'OWNER_REQUIRED'})
+  await assert.rejects(withToolRequest('guest', () => false, s.raw), {code:'OWNER_REQUIRED'})
   s.cfg.subagentBackground = false
   let authorized = true
-  const pending = withToolRequest('owner', () => authorized, s.run)
+  const pending = withToolRequest('owner', () => authorized, s.raw)
   const signal = await started.promise
   authorized = false
   s.hub.recheckTasks()
@@ -285,7 +286,7 @@ test('来源由宿主判断：调用方伪造 source/moduleId 无效，后台开
   const s = setup(t, { config: { subagentBackground: false } })
 
   await assert.rejects(
-    s.run('任务书', {
+    s.raw('任务书', {
       moduleId: 'phone',
       source: { kind: 'owner', chatId: `private:${OWNER}#qq/adapter-onebot` },
     }),
@@ -294,8 +295,9 @@ test('来源由宿主判断：调用方伪造 source/moduleId 无效，后台开
   assert.equal(s.calls.length, 0)
 })
 
-test('后台开关：config.subagentBackground 打开后才允许无主人活动的派活', async (t) => {
+test('旧后台开关不再替代本轮真实授权', async (t) => {
   const s = setup(t)
+  await assert.rejects(s.raw('任务书'), { code: 'OWNER_REQUIRED' })
   const out = await s.run('任务书')
   assert.equal(out, '子智能体办好了')
   assert.equal(s.calls.length, 1)
@@ -307,7 +309,7 @@ test('模块可见的 core：委派原始入口被遮蔽，原型链也摸不回
   const core = { hub: s.hub }
   const scoped = scopeCoreForModule(core, 'phone')
 
-  const out = await scoped.hub.runSubagentTurn('手机逛逛', '手机逛逛', '任务书')
+  const out = await withToolRequest('owner', () => true, () => scoped.hub.runSubagentTurn('手机逛逛', '手机逛逛', '任务书'))
   assert.equal(out, '子智能体办好了')
   assert.equal(s.calls.length, 1)
 

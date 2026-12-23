@@ -5,6 +5,7 @@ import { proxyOptions } from '../github-mirrors.ts'
 import { defaultMediaLimits } from '../../message/media/limits.ts'
 import type { KeyPools } from '../state/key-pool.ts'
 import { DEFAULT_GROUP_POLICY } from '../../../chat/policy/rules/group.ts'
+import { defaultInputWait } from '../../../chat/policy/room-settings.ts'
 import { DEFAULT_TIER_DAYS } from '../../../persona/memory-tiers.ts'
 import { defaultEmotions } from '../../../persona/emotions.ts'
 import { DELEGATED_COMMANDS } from '../../../chat/policy/rules/delegation.ts'
@@ -92,10 +93,9 @@ export const DEFAULTS = {
   runtimeProfiles: [] as import('../runtime-profiles.ts').RuntimeProfile[],
   adapterRanges: {} as Record<string, import('../../bot/adapter-range.ts').AdapterRange>,
   pluginFilters: {} as Record<string, PluginFilterConfig>,
-  delegateAdminHost: false,
   delegatedTaskMinutes: 180,
 
-  subagentBackground: false,
+  timeZone: '',
   workspaceDir: '',
 
   media: { ...defaultMediaLimits },
@@ -370,6 +370,7 @@ export const DEFAULTS = {
     retryEmptyReply: true,
     turnTimeoutMinutes: 30,
     maxInputWaitSec: 50,
+    inputWait: { ...defaultInputWait },
     thinkingGuard: { enabled: true },
     replyMarker: { enabled: false },
     acpSanitize: {
@@ -382,7 +383,7 @@ export const DEFAULTS = {
 
   conversationContext: { enabled: false },
   memory: {
-    sharing: 'groups' as 'off' | 'owner' | 'groups',
+    sharing: 'owner' as 'off' | 'owner',
     sharedGroups: [] as string[],
     sharedLines: 24,
     adaptStyle: true,
@@ -538,6 +539,7 @@ export const DEFAULTS = {
 
   modules: {
     autotelic: { enabled: true },
+    'server-satori': { enabled: false },
     imagegen: { enabled: false },
     song: { enabled: false },
     video: { enabled: false },

@@ -1,3 +1,4 @@
+import { emitAdapterMessage } from '../../../../src/core/message/satori/event.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Schema } from '../../../../src/core/config/shape/schema.ts'
 import type {
@@ -145,7 +146,7 @@ async function poll(
   const albums = new Map<string, { messages: InboundMessage[]; timer: AbortController }>()
   function deliver(msg: InboundMessage, album?: string) {
     if (!album) {
-      runtime.emitMessage(msg)
+      emitAdapterMessage(runtime, msg)
       return
     }
     const key = JSON.stringify([msg.channelId, album])
@@ -158,7 +159,7 @@ async function poll(
       .then(() => {
         albums.delete(key)
         const [first] = entry.messages
-        runtime.emitMessage({
+        emitAdapterMessage(runtime, {
           ...first,
           elements: entry.messages.flatMap((m) => m.elements),
           raw: { media_group_id: album, messages: entry.messages.map((m) => m.raw) },

@@ -249,6 +249,7 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
     assert.equal(sent.length, beforeDelivery)
     assert.deepEqual(purpose.state(alice).reminders, [])
     const callsBeforeAlarm = prompts.length
+    answer = '<message>面试还有十分钟，加油！</message>'
     Date.now = () => dueAt + 1
     const record = timeline.record
     timeline.record = () => {
@@ -261,10 +262,11 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
     }
     assert.deepEqual(purpose.state(bob).reminders, [])
     const deliveries = sent.splice(beforeDelivery)
-    assert.equal(prompts.length, callsBeforeAlarm)
+    assert.equal(prompts.length, callsBeforeAlarm + 1)
+    assert.match(prompts.at(-1).text, /精确预约.*下午 3 点面试/)
     assert.deepEqual(
       deliveries.map((row) => row.text),
-      ['提醒你：下午 3 点面试，还有 10 分钟'],
+      ['面试还有十分钟，加油！'],
     )
     for (const item of deliveries) assert.deepEqual(item.target, bob)
 
@@ -311,6 +313,7 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
     assert.ok((await plan.execute({ action: 'cancel', id: promised.id })).ok)
     assert.equal(wakes.size, 0)
     Date.now = () => dueAt
+    answer = '<message>回来的时候买点水果吧。</message>'
     const transport = bots[0].sendPrivateMessage
     let lateCancellation
     bots[0].sendPrivateMessage = async function (...args) {
@@ -323,7 +326,7 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
       bots[0].sendPrivateMessage = transport
     }
     assert.equal(lateCancellation.ok, false)
-    assert.deepEqual(sent.splice(beforeDelivery), [{ target: bob, text: '提醒你：买水果' }])
+    assert.deepEqual(sent.splice(beforeDelivery), [{ target: bob, text: '回来的时候买点水果吧。' }])
   } finally {
     Date.now = actualNow
   }
@@ -360,7 +363,7 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
   await isolated.generate('旧计划', older)
   say(bob, '刚聊过了')
   await isolated.generate('新计划', newer)
-  assert.equal(await isolated.send('旧问候', false, 'purpose', older), false)
+  assert.equal(await isolated.send('旧问候', 'purpose', older), false)
   during = () => say(alice, '另一个账号的消息')
   const independent = await isolated.generate('本会话仍有效', newer)
   assert.equal(independent, answer)

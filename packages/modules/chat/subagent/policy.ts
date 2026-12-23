@@ -7,13 +7,34 @@ import { sessionKey } from '../context/context.ts'
 
 // Both the advertised list and the dispatch hook use this predicate. Deferred tools
 // and calls remembered from an older turn must obey the same policy.
+export function directHost(cfg, room: string, session) {
+  if (!session?.platformTurn || !session.userId) return false
+  const ranks = session.participantRanks
+  if (ranks.length !== 1 || ranks[0] < 4) return false
+  const source = session.sourceMessage?.(session.messageId) || session.taskSource?.()
+  return source?.userId === session.userId && source.authority === ranks[0] &&
+    access(cfg, room, session.userId, ranks[0], false) === 'host'
+}
+
+// DSH uses both an outer program tool and inner calls. Each is guarded independently.
+export const hostProgram = (name: string) =>
+  ['run_code', 'cua_run_code', 'cua'].includes(name)
+
 export function mainTool(name: string, session?: {
   platformTurn: boolean
+  privateOwner?: boolean
   userId?: string
   participantRanks: number[]
-}) {
-  // Only a single administrator may request a reviewed file operation. Owner
-  // operations would skip review, so they must still go through a worker.
+}, direct = false, review = false) {
+  if (review) return name === 'aura-tool-task'
+  if (hostProgram(name)) return direct
+  if (name === 'day_read' || name === 'recall')
+    return direct && session?.privateOwner === true && session.participantRanks[0] === 5
+  if (direct && ['todo_write', 'skill', 'present', 'ask_user_question', 'recall_memory'].includes(name)) return true
+  if (direct && (workerTool(name) || ['aura-tool-device_control', 'aura-tool-autotelic_run_python',
+    'aura-tool-autotelic_write_module', 'aura-tool-edit_local_text', 'aura-tool-import_workspace_file'].includes(name)))
+    return true
+  // Outside direct mode only a single administrator can request a reviewed file operation.
   if (name === 'aura-tool-edit_local_text' || name === 'aura-tool-import_workspace_file') {
     if (!session?.platformTurn || !session.userId) return false
     const ranks = session.participantRanks
@@ -23,17 +44,16 @@ export function mainTool(name: string, session?: {
     !/^aura-tool-(?:device_control|autotelic_run_python|autotelic_write_module|browser_.+)$/.test(name)
 }
 
-export function access(cfg, chatId: string, user: string, rank: number) {
+export function access(cfg, chatId: string, user: string, rank: number, delegate = true) {
+  if (delegate && !permits(cfg, rank, 'delegation')) return
   const room = roomOf(chatId)
   if (!room || !cfg.enabled || !permits(cfg, rank, 'chat') ||
       !permits(cfg, rank, 'tools') || (room.kind === 'private' && cfg.ownerLevel === 'chat' &&
         isOwner(cfg, user, { chatId }))) return
   const mode = groupOwnerTools(cfg, { kind: 'group', groupId: room.id })
   const owner = rank === 5 && isOwner(cfg, user, { chatId })
-  const admin = rank === 4 && cfg.delegateAdminHost === true &&
-    (['localRead', 'localSend', 'localWrite', 'web'] as const).every(k => permits(cfg, rank, k))
-  const allowed = room.kind === 'private' ? cfg.ownerLevel === 'full' : mode !== 'off'
-  if (allowed && fullHost(cfg) && (owner || admin)) return 'host'
+  const allowed = room.kind === 'private' ? cfg.ownerLevel === 'full' : owner ? mode !== 'off' : mode === 'members'
+  if (allowed && (owner || rank === 4) && fullHost(cfg, rank) && fullHost(cfg)) return 'host'
   if (cfg.files?.enabled && permits(cfg, rank, 'outputs')) return 'workspace'
 }
 
@@ -58,7 +78,7 @@ export function stopChildJobs(dsh, child: string, log) {
   return stopped
 }
 
-type Guard = { chatId: string; allow: (name: string, args?: Record<string, unknown>, host?: unknown) => boolean; prepare: (agent: any) => boolean }
+type Guard = { chatId: string; visible?: (name: string) => boolean; allow: (name: string, args?: Record<string, unknown>, host?: unknown) => boolean; prepare: (agent: any) => boolean }
 const children = new Map<string, Guard>()
 // A delayed guard can outlive disposal of the activation that asked for approval.
 const retired = new Set<string>()

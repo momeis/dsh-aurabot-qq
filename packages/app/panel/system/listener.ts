@@ -3,11 +3,21 @@ import { randomUUID } from 'node:crypto'
 import { isHostOwner } from '../../../../src/core/runtime/host-owner.ts'
 import { detectLanConsole } from './lan-console.ts'
 import { loopbackEntry } from './loopback-entry.ts'
-import { registerBrowserLogin } from './browser-login.ts'
 
 export function consoleListener(ctx, log) {
   const instanceId = randomUUID()
-  registerBrowserLogin(ctx, instanceId)
+  // 旧书签和 Pocket 的实例探测仍使用此地址，登录完全由 DSH 处理。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/aurabot/login',
+    handler(req, res) {
+      res.setHeader('X-AuraBot-Instance', instanceId)
+      if (req.method === 'GET' || req.method === 'HEAD')
+        res.writeHead(302, { Location: '/?aurabotTab=overview', 'Cache-Control': 'no-store' })
+      else res.writeHead(405, { Allow: 'GET, HEAD' })
+      res.end()
+    },
+  }), 'aurabot: 兼容旧控制台地址')
   ctx.effect(() => {
     const { host, port, protocol } = ctx.webServer
     if (!isIP(host) || !port || host === '127.0.0.1' || host === '0.0.0.0' || host === '::') return

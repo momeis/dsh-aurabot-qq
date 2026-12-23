@@ -287,3 +287,38 @@ test('忘了某人之后切块缓存要整份重建', async (t) => {
   )
   assert.equal((await archive.recall(chat, '爬山')).text.includes('爬山'), true, '别人的话还在')
 })
+
+test('摘要归档只接续可核实的同登录同人格历史，切换中回滚，已标记的旧库可修复', async t => {
+  const db = await testDatabase(t)
+  const dir = mkdtempSync(join(tmpdir(), 'aurabot-migrate-'))
+  const room = 'private:friend#qq/work'
+  const scope = 'account:' + 'a'.repeat(64)
+  const identity = { selfId: 'bot', personaId: 'fish' }
+  let remaining = 0
+  const store = await openEvidenceStore(db, dir, () => ['fish'], key =>
+    key === scope && remaining-- > 0 ? identity : undefined)
+  for (const [source, id, speakerId, personaId] of [
+    ['fish', 'a', 'bot', 'fish'],
+    ['account:bot', 'a', 'bot', 'fish'],
+    ['account:bot', 'b', 'bot', 'fish'],
+    ['account:bot', 'c', 'bot', 'star'],
+    ['account:other', 'd', 'other', 'fish'],
+    ['account:other', 'b', 'other', 'fish'],
+    ['unknown', 'e', 'friend', 'fish'],
+    ['mixed', 'f', 'bot', 'fish'],
+    ['mixed', 'g', 'other', 'fish'],
+  ]) await store.append(source, room, {
+    id, text: id, speakerId, personaId, role: speakerId === 'friend' ? 'user' : 'assistant',
+    at: id.charCodeAt(0), contextAt: 1,
+  })
+  await db.create('chat_imported_room', { scope, room })
+  await store.migrate(scope, room)
+  assert.equal(await store.length(scope, room), 0)
+  remaining = 2
+  await assert.rejects(store.migrate(scope, room), /迁移期间/)
+  assert.equal(await store.length(scope, room), 0)
+  remaining = Infinity
+  await store.migrate(scope, room)
+  await store.migrate(scope, room)
+  assert.deepEqual((await store.range(scope, room, 0, 20)).map(row => row.id), ['a', 'b'])
+})

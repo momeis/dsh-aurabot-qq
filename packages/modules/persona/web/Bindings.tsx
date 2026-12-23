@@ -45,7 +45,7 @@ export function PersonaBindings({ st, toast, reload }) {
     <section ref={editor} tabIndex={-1} aria-label="配置机器人实例的人格卡" className="ab-grid">
       <Card
         title="配置机器人实例的人格卡"
-        desc="一个适配器实例统一使用一张角色卡。要在不同群扮演不同角色，可以新建实例并分别设置频道范围。"
+        desc="这里设置机器人默认人格。需要为某个群单独指定人格时，请切换到「人格分配」。"
       >
         <form
           className="ab-binding-form"

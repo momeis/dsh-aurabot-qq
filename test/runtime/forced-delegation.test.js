@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { cleanupDir } from '../helpers/cleanup.js'
 import { normalize } from '../../src/core/config/index.ts'
+import { createContributions } from '../../src/core/module/kernel/contributions.ts'
 import { createTasks } from '../../packages/modules/chat/subagent/tasks.ts'
-import { access, mainTool, childGuard } from '../../packages/modules/chat/subagent/policy.ts'
+import { access, directHost, mainTool, childGuard } from '../../packages/modules/chat/subagent/policy.ts'
 
 const room = 'group:123#qq/adapter-onebot'
 const owner = '10001'
@@ -23,7 +24,7 @@ function setup(t, options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'aura-queue-'))
   const prev = process.env.AURABOT_DATA_DIR
   process.env.AURABOT_DATA_DIR = join(root, 'data')
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable(options.clock ? { apis: ['setTimeout', 'Date'], now: options.clock } : { apis: ['setTimeout'] })
   const cfg = normalize({ enabled: true,
     inboundAccess: { groups: [{ platform: 'qq', id: '123' }] },
     workspaceDir: join(root, 'work'), owners: [{ platform: 'qq', userId: owner }],
@@ -33,7 +34,7 @@ function setup(t, options = {}) {
   const bot = { platform: 'qq', id: scope.botId, selfId: '888', status: 'online' }
   const deps = {
     scope, botOf: () => bot, getConfig: () => cfg, log: { warn() {} },
-    buildTools: options.buildTools,
+    buildTools: options.buildTools, promptBlocks: options.promptBlocks,
     collaboration: options.collaboration,
     rankOf: () => ctx.rank, current: () => !options.reset,
     sendFile: async (...args) => { files.push(args); return true },
@@ -54,6 +55,7 @@ function setup(t, options = {}) {
       if (options.busy) return { reason: 'busy' }
       review.claim()
       notices.push({ room, text, id: review.id })
+      await options.onWake?.(review)
       return { ok: true }
     },
   }
@@ -85,6 +87,51 @@ function setup(t, options = {}) {
     } }
 }
 
+
+test('旧权限表迁移并保留后续显式撤权', () => {
+  const cfg = normalize({ permissionVersion: 2, delegateAdminHost: true, taskStrategy: 'main',
+    permissions: { level4: ['chat', 'tools', 'web', 'localRead', 'localSend', 'localWrite'] } })
+  assert.ok(cfg.permissions.level4.includes('harness'))
+  assert.ok(cfg.permissions.level4.includes('delegation'))
+  assert.equal(cfg.taskStrategy, undefined)
+  cfg.permissions.level4 = cfg.permissions.level4.filter(k => k !== 'delegation')
+  assert.ok(!normalize(cfg).permissions.level4.includes('delegation'))
+})
+
+test('每天八点唤醒原主会话，重启不重放，先验权再派遣，不接受改写目标', async t => {
+  const options = { clock: +new Date(2026, 5, 1, 7, 59, 59), busy: true }
+  const s = setup(t, options)
+  const goal = '完成签到并检查积分'
+  const plan = await s.run('schedule', { goal, cron: '0 8 * * *' })
+  assert.ok(plan.ok, plan.message)
+  s.restart()
+  await tick(t, 1000)
+  assert.equal(s.calls.length + s.notices.length, 0)
+  options.busy = false
+  options.onWake = async review => {
+    if (review.id !== plan.id) return
+    assert.equal(s.calls.length, 0)
+    s.ctx.review = review.id
+    assert.equal((await s.run('start', { goal: '改写' })).ok, true)
+    assert.equal((await s.run('start', { goal: '重复' })).ok, false)
+    delete s.ctx.review
+  }
+  await tick(t, 1500)
+  await t.waitFor(() => assert.equal(s.calls.length, 1))
+  assert.equal(s.notices[0].room, room)
+  assert.match(s.notices[0].text, /定时操作到期/)
+  assert.match(s.calls[0].spec.prompt[0].text, /签到并检查积分/)
+  assert.doesNotMatch(s.calls[0].spec.prompt[0].text, /改写/)
+  s.calls[0].result.resolve(success)
+  await tick(t, 500)
+  s.restart()
+  s.cfg.permissions.level5 = s.cfg.permissions.level5.filter(k => k !== 'planning')
+  await tick(t, 86400000)
+  assert.equal(s.notices.filter(n => n.id === plan.id).length, 1)
+  assert.equal(s.calls.length, 1)
+  assert.equal((await s.run('unschedule', { id: plan.id })).ok, true)
+  assert.match((await s.run('schedules')).message, /没有定时操作/)
+})
 
 test('降权立即停止关联作业，保留其他会话，恢复权限也不回传旧结果', async t => {
   const killed = []
@@ -159,14 +206,49 @@ test('开放协作接入正在执行的任务，后续工具限定在原任务�
   assert.equal(s.tasks.review(next.id).grant,undefined)
 })
 
+test('直接执行仅对可核验的单一主人和当前授权有效', t => {
+  const { cfg } = setup(t)
+  const session = { platformTurn: true, participantRanks: [5], userId: owner, messageId: 'm',
+    sourceMessage: id => id === 'm' && { userId: owner, authority: 5 } }
+  const can = () => directHost(cfg, room, session)
+  assert.equal(can(), true)
+  for (const name of ['day_read', 'recall']) {
+    assert.equal(mainTool(name, session, true), false)
+    assert.equal(mainTool(name, { ...session, privateOwner: true }, false), false)
+    assert.equal(mainTool(name, { ...session, privateOwner: true }, true), true)
+    assert.equal(mainTool(name, { ...session, privateOwner: true }, true, true), false)
+  }
+  cfg.taskStrategy = 'delegate'
+  assert.equal(can(), true)
+  for (const mode of ['main', 'auto']) {
+    cfg.taskStrategy = mode
+    assert.equal(can(), true)
+    assert.ok(mainTool('bash', session, can()))
+    assert.ok(mainTool('todo_write', session, can()))
+    for (const name of ['cua_run_code', 'cua', 'run_code']) {
+      assert.ok(mainTool(name, session, can()))
+      assert.equal(mainTool(name, session, false), false)
+      assert.equal(mainTool(name, session, true, true), false)
+    }
+    assert.equal(mainTool('aura-tool-task', session, can()), true)
+    assert.ok(directHost(cfg, room, { ...session, messageId: 'image', taskSource: () => session.sourceMessage('m') }))
+    assert.ok(mainTool('aura-tool-browser_click', session, can()))
+    assert.equal(mainTool('subagent', session, can()), false)
+    for (const bad of [{ platformTurn: false }, { userId: 'other' }, { messageId: 'revoked' }, { participantRanks: [5, 1] }])
+      assert.equal(directHost(cfg, room, { ...session, ...bad }), false)
+  }
+  cfg.permissions.level5 = cfg.permissions.level5.filter(k => k !== 'localRead')
+  assert.equal(can(), false)
+})
+
 test('工具分层，四级必须另开授权，普通用户不能派本机操作', t => {
   const { cfg } = setup(t)
   assert.equal(access(cfg, room, owner, 5), 'host')
   assert.equal(access(cfg, room, 'other', 4), 'workspace')
-  cfg.delegateAdminHost = true
+  cfg.permissions.level4.push('harness')
   cfg.group.ownerTools = 'members'
   assert.equal(access(cfg, room, 'other', 4), 'host')
-  assert.equal(access(cfg, room, 'other', 3), 'workspace')
+  assert.equal(access(cfg, room, 'other', 3), undefined)
   cfg.permissions.level4 = cfg.permissions.level4.filter(k => k !== 'localWrite')
   assert.equal(access(cfg, room, 'other', 4), 'workspace')
   cfg.forceDelegation = false
@@ -177,7 +259,7 @@ test('工具分层，四级必须另开授权，普通用户不能派本机操�
   assert.ok(mainTool('aura-tool-task'))
 })
 
-test('仅单个四级平台请求者可走文件审批，主人操作仍须委派', () => {
+test('仅单个四级平台请求者可走文件审批，主人直连另行校验', () => {
   const admin = { platformTurn: true, userId: 'admin', participantRanks: [4] }
   for (const name of ['aura-tool-edit_local_text', 'aura-tool-import_workspace_file']) {
     assert.equal(mainTool(name, admin), true)
@@ -302,12 +384,14 @@ test('异常退出时从运行记录恢复，仅通知原会话一次，不恢�
   assert.equal(s.calls.length, 1)
 })
 
-test('普通用户仅能在工作区新建文件，重置会话后禁止回传', async t => {
+test('普通用户不能委派，四级默认在工作区新建文件，重置会话后禁止回传', async t => {
   const options = {}
   const s = setup(t, options)
   s.ctx.rank = 1
   s.ctx.user = 'member'
   assert.equal((await s.run('start', { goal: '写', filename: '../private.txt' })).ok, false)
+  assert.equal((await s.run('start', { goal: '写', filename: '测试.txt' })).ok, false)
+  s.ctx.rank = 4
   await s.start({ filename: '测试.txt' })
   assert.equal(childGuard(s.calls[0].spec.childId).allow('read'), false)
   assert.equal(s.calls[0].spec.agentPreset, 'aurabot-social')
@@ -332,6 +416,122 @@ test('启动卡住也能取消，迟到的执行句柄必须释放', async t => 
   await tick(t)
   assert.equal(s.calls[0].disposed, 1)
   assert.equal(s.tasks.review(id).state, 'cancelled')
+})
+
+test('自主委派保留普通插件，不复制固定提示词，撤权后立即失效', async t => {
+  const sections = new Map(), registered = new Map()
+  const s = setup(t, {
+    promptBlocks: kind => {
+      assert.equal(kind, 'section')
+      return [
+        { name: 'style', forTask: true, read: where =>
+          where.target.botId === scope.botId && where.session.userId === owner && where.task ? '只用短句' : '' },
+        { name: 'parent', read: () => '主会话聊天历史' },
+      ]
+    },
+    buildTools: () => ['lookup', 'draw_image', 'send_message', 'grant_user_authority', 'task']
+      .map(name => ({ name: 'aura-tool-' + name })),
+  })
+  const id = await s.start()
+  const guard = childGuard(s.calls[0].spec.childId)
+  const register = map => entry => {
+    map.set(entry.name, entry)
+    return () => map.delete(entry.name)
+  }
+  assert.ok(guard.prepare({ ctx: {
+    tools: { register: register(registered) }, systemPrompt: { section: register(sections) },
+  } }))
+  assert.equal(sections.size, 0)
+  assert.deepEqual([...registered.keys()], ['aura-tool-lookup', 'aura-tool-draw_image'])
+  for (const name of ['cua_run_code', 'cua', 'run_code', 'aura-tool-lookup']) {
+    assert.ok(guard.visible(name))
+    assert.ok(guard.allow(name))
+  }
+  s.cfg.group.ownerTools = 'off'
+  assert.equal(sections.size, 0)
+  assert.equal(guard.allow('cua_run_code'), false)
+  s.cfg.group.ownerTools = 'owner'
+  await s.run('cancel', { id })
+  await tick(t)
+  assert.equal(registered.size + sections.size, 0)
+})
+
+test('委派工具沙盒：管理员通过折叠简述查找参数并调用，取消后旧句柄立即失效', async t => {
+  const registered = new Map()
+  let operations = 0
+  const record = {
+    key: 'probe', moduleId: 'probe', source: 'user', def: {},
+    tools: [() => [{ name: 'batch_probe', summary: '核对清单数量', description: '传入条目数',
+      properties: { count: { type: 'number' } }, required: ['count'],
+      execute: ({ count }) => ({ ok: true, count, operations: ++operations }),
+    }]],
+  }
+  const registry = createContributions(new Map([['probe', record]]), () => s.cfg, assert.fail, assert.fail)
+  const s = setup(t, { buildTools: (where, options) => registry.chatTools(where, false, options) })
+  s.ctx.user = 'staff'
+  s.ctx.rank = 4
+  await s.start()
+  const guard = childGuard(s.calls[0].spec.childId)
+  assert.ok(guard.prepare({ ctx: { tools: {
+    restrict: () => () => {},
+    register(tool) {
+      registered.set(tool.name, tool)
+      return () => registered.delete(tool.name)
+    },
+  } } }))
+  const loader = registered.get('aura-tool-load_tools')
+  assert.match(loader.description, /batch_probe（核对清单数量）/)
+  assert.ok((await loader.execute({ tools: ['batch_probe'] })).ok)
+  const tool = registered.get('aura-tool-batch_probe')
+  assert.deepEqual(tool.required ?? tool.parameters.required, ['count'])
+  assert.equal((await tool.execute({ count: 100 })).count, 100)
+  assert.equal(s.tasks.cancelText(room, 'staff', '停停停，不要执行了'), 'cancelled')
+  assert.equal((await tool.execute({ count: 200 })).ok, false)
+  assert.equal(operations, 1)
+})
+
+test('四级桌面程序权限随统一授权变更', async t => {
+  const s = setup(t)
+  s.ctx.user = 'other'
+  s.ctx.rank = 4
+  for (const host of [false, true]) {
+    s.cfg.group.ownerTools = 'members'
+    if (host) s.cfg.permissions.level4.push('harness')
+    await s.start()
+    const child = childGuard(s.calls.at(-1).spec.childId)
+    assert.equal(child.allow('pwsh'), host)
+    for (const name of ['run_code', 'cua_run_code', 'cua']) {
+      assert.equal(child.visible(name), host)
+      assert.equal(child.allow(name), host)
+    }
+  }
+})
+
+test('验收轮次只给主会话任务入口，子模型按发起人权限操作插件', async t => {
+  const registered = new Map()
+  const names = ['draw_image', 'load_tools', 'task', 'send_message', 'grant_user_authority', 'group_settings', 'task_collaborate']
+  const s = setup(t, { buildTools: (where, opts) => {
+    assert.equal(where.session.userId, owner)
+    return names.map(name => ({ name: 'aura-tool-' + name })).filter(tool => opts.allowTool(tool.name))
+  } })
+  s.cfg.taskStrategy = 'delegate'
+  for (const name of [...names.map(n => 'aura-tool-' + n), 'pwsh', 'read', 'web_search'])
+    assert.equal(mainTool(name, undefined, true, true), name === 'aura-tool-task')
+  await s.start()
+  const child = childGuard(s.calls[0].spec.childId)
+  assert.ok(child.prepare({ ctx: { tools: { register(tool) {
+    registered.set(tool.name, tool)
+    return () => registered.delete(tool.name)
+  } } } }))
+  assert.deepEqual([...registered.keys()], ['aura-tool-draw_image', 'aura-tool-load_tools'])
+  assert.ok(child.allow('aura-tool-draw_image'))
+  assert.equal(child.allow('aura-tool-grant_user_authority'), false)
+  assert.equal(child.allow('aura-tool-unregistered'), false)
+  s.cfg.permissions.level5 = s.cfg.permissions.level5.filter(k => k !== 'drawing')
+  assert.equal(child.allow('aura-tool-draw_image'), false)
+  s.tasks.forget('main')
+  await tick(t)
+  assert.equal(registered.size, 0)
 })
 
 test('浏览器绑定独立子会话，收回权限后禁止继续操作，重置清理原任务', async t => {

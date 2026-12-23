@@ -40,6 +40,15 @@ function setup() {
   return { cfg, live, register, registry, where, turn, calls: () => calls }
 }
 
+test('社区插件折叠工具展开后，默认渲染保留没有 message 的执行结果', async () => {
+  const current = setup().turn()
+  assert.equal((await current.load('one')).ok, true)
+  const action = current.get('aura-tool-act_one')
+  const args = { input: '查看小镇状态' }
+  const result = await action.execute(args)
+  assert.deepEqual(JSON.parse(action.output.render(args, result)[0].text), { ...args, calls: 1 })
+})
+
 test('内置媒体过滤器逐个检查发言者，工具展开与执行时仍复核', async () => {
   const { cfg, register, where, turn, calls } = setup()
   const media = register('imagegen')
@@ -181,7 +190,7 @@ test('Harness 仅向模型提供当前已展开工具，保留宿主工具且每
       { type: 'tool-addition', toolName: hidden.name },
       { type: 'tool-addition', toolName: host.name },
     ] }],
-    toolHistory: { tools: [visible[0], hidden], updates: [{ messageId: 'update', additions: [host, hidden] }] },
+    toolHistory: { tools: [visible[0], hidden, { name: 'pwsh' }], updates: [{ messageId: 'update', additions: [host, hidden] }] },
   })
   const send = options => hook(options, () => {
     requests.push(options)
@@ -200,6 +209,17 @@ test('Harness 仅向模型提供当前已展开工具，保留宿主工具且每
     assert.deepEqual(item.messages[0].content, [request.messages[0].content[1]])
   }
   assert.equal(requests[2].tools, request.tools)
+})
+
+test('模型请求会收起 DSH 在会话内单独注册的未授权程序工具', () => {
+  const task = { name: 'aura-tool-task' }
+  const tools = [task, { name: 'cua_run_code' }, { name: 'run_code' }]
+  let sent
+  const proxy = sessionStreamProxy(() => 'private:owner', undefined, undefined, undefined,
+    request => { sent = request }, undefined, (sid, name) => sid === 'main' && name === task.name)
+  proxy({ sessionId: 'main', tools, messages: [], toolHistory: { tools, updates: [] } }, assert.fail)
+  assert.deepEqual(sent.tools, [task])
+  assert.deepEqual(sent.toolHistory.tools, [task])
 })
 
 test('直接对话不必先展开就可精确调用，错误名称和权限不足不能执行', async () => {

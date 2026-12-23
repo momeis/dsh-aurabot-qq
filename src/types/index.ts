@@ -34,6 +34,8 @@ export type {
   LlmHandler,
 } from './plugin/pipeline.ts'
 export type {
+  AdapterMessageContext,
+  SatoriMessageInput,
   AdapterHandle,
   AdapterInfo,
   AdapterRuntime,

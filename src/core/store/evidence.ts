@@ -42,6 +42,7 @@ export async function openEvidenceStore(
   db: Database,
   directory: string,
   legacyPersonas?: () => string[],
+  identityFor?: (namespace: string) => { selfId: string; personaId: string } | undefined,
 ) {
   db.extend(
     'chat_evidence',
@@ -89,19 +90,32 @@ export async function openEvidenceStore(
       .digest('hex')
     return join(directory, hash + '.jsonl')
   }
-  async function migrate(scope: string, room: string) {
+  async function migrate(scope: string, room: string, journalOnly = false) {
     const key = { scope, room }
-    if ((await db.get('chat_imported_room', key)).length) return
-    const account = scope.startsWith('account:') && legacyPersonas
+    const digest = /^account:[a-f0-9]{64}$/.test(scope)
+    const account = !journalOnly && scope.startsWith('account:') && legacyPersonas
+    const identity = digest && account ? identityFor?.(scope) : undefined
+    if (digest && account && !identity) return
+    // Older versions marked digest namespaces imported without checking the actual login.
+    const marker = identity ? { room, scope: 'identity-v2:' + scope } : key
+    if ((await db.get('chat_imported_room', marker)).length) return
+    const checkIdentity = () => {
+      if (!identity) return
+      const current = identityFor?.(scope)
+      if (current?.selfId !== identity.selfId || current.personaId !== identity.personaId)
+        throw Error('迁移期间登录账号或人格已变化，稍后重试')
+    }
     if (account) {
-
-      for (const id of new Set(legacyPersonas()))
-        if (id && !id.includes(':') && existsSync(journalFile(id, room))) await migrate(id, room)
+      const journals = new Set(legacyPersonas().filter(id => id && !id.includes(':')))
+      if (identity) journals.add('account:' + identity.selfId)
+      for (const id of journals)
+        if (existsSync(journalFile(id, room))) await migrate(id, room, true)
     }
     await db.withTransaction(async (tx) => {
-      if ((await tx.get('chat_imported_room', key)).length) return
+      if ((await tx.get('chat_imported_room', marker)).length) return
+      checkIdentity()
       const journal = journalFile(scope, room)
-      if (existsSync(journal)) {
+      if (existsSync(journal) && !(await tx.get('chat_imported_room', key)).length) {
         const lines = readFileSync(journal, 'utf8').split('\n')
         for (const [i, line] of lines.entries()) {
           if (!line.trim()) continue
@@ -119,20 +133,25 @@ export async function openEvidenceStore(
         }
       }
       if (account) {
-        const self = scope.slice('account:'.length)
+        const self = identity?.selfId ?? scope.slice('account:'.length)
         const rows = await tx.get('chat_evidence', { room }, { sort: { at: 'asc', seq: 'asc' } })
-        const old = rows.filter((row) => !row.scope.startsWith('account:'))
-
-        const blocked = new Set(
-          old
-            .filter((row) => row.role === 'assistant' && row.speakerId && row.speakerId !== self)
-            .map((row) => row.scope),
-        )
-        const ids = new Set(
-          rows.filter((row) => row.scope.startsWith('account:')).map((row) => row.id),
-        )
+        const plain = 'account:' + self
+        const blocked = new Set<string>()
+        const confirmed = new Set<string>()
+        const ids = new Set<string>()
+        for (const row of rows) {
+          if (row.role === 'assistant' && row.speakerId) {
+            const owners = row.speakerId === self ? confirmed : blocked
+            owners.add(row.scope)
+          }
+          if (identity ? row.scope === scope : row.scope.startsWith('account:')) ids.add(row.id)
+        }
         let seq = await length(tx, key)
-        for (const row of old) {
+        for (const row of rows) {
+          // A room identifies the adapter instance, not the account currently logged in.
+          if (row.scope.startsWith('account:') && (!identity || row.scope !== plain)) continue
+          if (identity && (row.personaId || row.scope) !== identity.personaId) continue
+          if (identity && row.scope !== plain && !confirmed.has(row.scope)) continue
           if (blocked.has(row.scope) || ids.has(row.id)) continue
           ids.add(row.id)
           await tx.create('chat_evidence', {
@@ -143,11 +162,13 @@ export async function openEvidenceStore(
           })
         }
       }
-      await tx.create('chat_imported_room', key)
+      checkIdentity()
+      await tx.create('chat_imported_room', marker)
+      checkIdentity()
     })
   }
   return {
-    migrate,
+    migrate: (scope: string, room: string) => migrate(scope, room),
     async append(scope: string, room: string, row: Evidence) {
       let inserted = false
       await db.withTransaction(async (tx) => {

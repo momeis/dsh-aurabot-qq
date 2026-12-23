@@ -227,13 +227,12 @@ test('care 预约已被认领时：当前主动计划也要改约，不能卡在
   assert.ok(state.nextFireAt > Date.now(), '跳过后必须把自主计划排到未来')
 })
 
-test('闸门：主人今天已经聊过，到点取消当天寒暄', async () => {
-  const hub = makeHub({ lastOwnerChatAt: Date.now() - 2 * MIN })
+test('闸门：主人刚刚聊过时提示避免重复主动打扰', async () => {
+  const hub = makeHub({ lastOwnerChatAt: Date.now() - MIN / 2 })
   const { p } = makePurpose(hub)
   await setupTick(p, hub)
-  assert.equal(hub.delivered.length, 0)
-  const s = JSON.parse(readFileSync(stateFile(), 'utf8'))
-  assert.equal(s.lastSkip.reason, 'already-chatted')
+  assert.match(hub.turns[0].prompt, /刚刚已经聊过/)
+  assert.equal(hub.delivered.length, 1)
 })
 
 test('闸门：安静时段（醒着窗口外）不发，推到安静结束', async () => {

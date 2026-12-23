@@ -1,3 +1,4 @@
+import { isHostOwner } from '../../../../src/core/runtime/host-owner.ts'
 import { panelSecret } from './secret-field.ts'
 import { registeredThemes } from '../../../../src/core/config/plugin-themes.ts'
 import { readFileSync, realpathSync } from 'node:fs'
@@ -67,6 +68,7 @@ export function connectionRows(
 }
 
 export function registerBootstrap({
+  ctx = undefined,
   getConfig,
   connections,
   mods,
@@ -197,6 +199,8 @@ export function registerBootstrap({
       return send(res, 403, { ok: false, message: '请从配置项查看密码' })
     }
     const ref = await http.readBody(req)
+    if (ref?.module === 'server-satori' && !isHostOwner(ctx, req))
+      return send(res, 403, { ok: false, message: '只有主人可以查看 Satori 服务端令牌。' })
     return { ok: true, value: panelSecret(getConfig(), mods?.fields, ref) }
   })
   route('/panel/config', async (req, res) => {

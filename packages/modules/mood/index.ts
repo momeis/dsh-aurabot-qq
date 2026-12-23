@@ -1,5 +1,4 @@
 import { join } from 'node:path'
-import { sandboxAdapterId } from '../../../src/core/bot/sandbox.ts'
 import { configForBot, resolveBotRef, type BotRef } from '../../../src/core/config/bot-overrides.ts'
 import { boundPersona } from '../../../src/persona/bindings.ts'
 import { listPersonas, personaDataDir, personaNow } from '../../../src/persona/personas.ts'
@@ -85,7 +84,7 @@ export function apply(ctx, config) {
       ? connectionsOverride
       : ctx.services?.get?.('bot-connections')?.list?.() || []
     for (const row of Array.isArray(configured) ? configured : []) {
-      if (!row || row.instanceId === sandboxAdapterId || row.instance === sandboxAdapterId) continue
+      if (!row) continue
       const ref = resolveBotRef({
         platform: row.platform,
         botId: row.id || row.botId || row.instanceId,
@@ -109,7 +108,7 @@ export function apply(ctx, config) {
     }
     for (const bot of ctx.bots?.list?.() || []) {
       const ref = resolveBotRef(bot)
-      if (!ref || bot.id === sandboxAdapterId || ref.platform === 'sandbox') continue
+      if (!ref) continue
       const prev = seen.get(ref.key)
       seen.set(ref.key, {
         key: ref.key,
@@ -129,12 +128,7 @@ export function apply(ctx, config) {
     }
     if (typeof ctx.botScopes === 'function') {
       for (const scope of ctx.botScopes()) {
-        if (
-          scope.platform === '_default' ||
-          scope.platform === 'sandbox' ||
-          scope.botId === sandboxAdapterId
-        )
-          continue
+        if (scope.platform === '_default') continue
         if (!seen.has(scope.key)) {
           seen.set(scope.key, {
             key: scope.key,

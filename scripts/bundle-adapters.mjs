@@ -26,6 +26,7 @@ async function bundleSandboxWeb(root, source, target) {
   for (const file of ['index.html', 'chat.css']) {
     await copyFile(join(source, 'web', file), join(web, file))
   }
+  await copyFile(join(root, 'client/tabs/system/message-feed.css'), join(web, 'message-feed.css'))
   await copyFile(join(root, 'src/core/config/appearance.css'), join(web, 'appearance.css'))
   const markdown = new URL(import.meta.resolve('markdown-it/dist/markdown-it.min.js'))
   await copyFile(markdown, join(web, 'markdown-it.min.js'))

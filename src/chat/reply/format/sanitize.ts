@@ -38,34 +38,26 @@ export type CleanOutboundTextOptions = Partial<
 
 export const SILENCE = '[沉默]'
 
-const CLOCK = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Shanghai',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-})
-
-const DAY = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Shanghai',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-})
+const padTime = (n: number) => String(n).padStart(2, '0')
+const calendarDay = (d: Date) => [d.getFullYear(), padTime(d.getMonth() + 1), padTime(d.getDate())].join('-')
 
 export function clockAt(at = Date.now()) {
   const t = Number(at)
-  return CLOCK.format(new Date(Number.isFinite(t) && t > 0 ? t : Date.now()))
+  const date = new Date(Number.isFinite(t) && t > 0 ? t : Date.now())
+  return padTime(date.getHours()) + ':' + padTime(date.getMinutes())
 }
 
 export function clockLabel(at, now = Date.now()) {
   const t = Number(at)
   const then = new Date(Number.isFinite(t) && t > 0 ? t : now)
   const cur = new Date(now)
-  const day = DAY.format(then)
-  if (day === DAY.format(cur)) return clockAt(then.getTime())
-  if (day === DAY.format(new Date(cur.getTime() - 86400000)))
+  const day = calendarDay(then)
+  if (day === calendarDay(cur)) return clockAt(then.getTime())
+  const yesterday = new Date(cur)
+  yesterday.setDate(cur.getDate() - 1)
+  if (day === calendarDay(yesterday))
     return `昨天 ${clockAt(then.getTime())}`
-  const sameYear = day.slice(0, 4) === DAY.format(cur).slice(0, 4)
+  const sameYear = day.slice(0, 4) === calendarDay(cur).slice(0, 4)
   return `${sameYear ? '' : day.slice(0, 4) + '-'}${day.slice(5)} ${clockAt(then.getTime())}`
 }
 

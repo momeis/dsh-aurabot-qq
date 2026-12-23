@@ -83,11 +83,6 @@
   .ab-root *,.ab-root *::before,.ab-root *::after,.ab-drawer::backdrop{animation:none!important;transition:none!important}
 }
 
-.ab-root[data-sandbox] { overflow:hidden; padding-bottom:0 }
-.ab-root[data-sandbox] .ab-wrap { height:100%; min-height:0; box-sizing:border-box }
-.ab-root[data-sandbox] .ab-content { flex:1; min-height:0; overflow:hidden; padding-bottom:8px }
-.ab-root[data-sandbox] .ab-view { flex:1 1 0; min-height:0 }
-
 .ab-root .ab-sel-pop[popover]{
   position:fixed;inset:auto;margin:0;box-sizing:border-box;width:max-content;
   max-width:min(38rem,calc(100vw - 16px));overflow:auto;color:var(--ab-ink)

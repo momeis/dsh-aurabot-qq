@@ -61,6 +61,7 @@ export interface MessageDraft {
 }
 
 export interface SendEvent {
+  readonly event?: MessageEvent
   readonly bot: Bot
   readonly platform: string
   readonly botId: string

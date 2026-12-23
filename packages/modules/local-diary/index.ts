@@ -6,6 +6,10 @@ import { Schema } from '../../../src/core/config/shape/schema.ts'
 import { ownersOn } from '../../../src/core/config/owners.ts'
 import { resolveBotRef } from '../../../src/core/config/bot-overrides.ts'
 import { roomOf } from '../../../src/core/bot/room.ts'
+import { withActiveBot } from '../../../src/core/module/context/bot-scope.ts'
+import { boundPersona } from '../../../src/persona/bindings.ts'
+import { personaScope } from '../../../src/persona/personas.ts'
+import type { Target } from '../../../src/types/core/target.ts'
 
 export const name = '私人日记'
 export const usage =
@@ -237,6 +241,12 @@ export function apply(ctx: any, _config?: any) {
   const log = ctx.logger
   const baseRoot = () => ctx.dataDir()
   let fallback: any = null
+  const ownerTarget = (ref: any): Target => ({
+    platform: ref.platform,
+    botId: ref.botId,
+    type: 'private',
+    id: ownersOn(ctx.root?.config || {}, ref.platform, ref.botId)[0] || '0',
+  })
 
   const defaultRef = () => {
     const list = ctx.bots?.list?.() || []
@@ -480,10 +490,7 @@ export function apply(ctx: any, _config?: any) {
         mkdirSync(dir, { recursive: true })
         const material = collect(targetDay, s)
         const prompt = buildPrompt(targetDay, material)
-        const ownerIds = ownersOn(c.root?.config || {}, ref?.platform || '', ref?.botId || '')
-        const roomTarget = ref
-          ? { platform: ref.platform, botId: ref.botId, type: 'private', id: ownerIds[0] || '0' }
-          : undefined
+        const roomTarget = ref ? ownerTarget(ref) : undefined
         let text = ''
         try {
           text = String(
@@ -677,7 +684,11 @@ export function apply(ctx: any, _config?: any) {
     }
     for (const ref of refs) {
       const rt = runtimeFor(ref)
-      rt.tick().catch((e: any) => log?.warn?.('local-diary: tick failed', e?.message || e))
+      const target = ownerTarget(ref)
+      const persona = boundPersona(ctx.root?.config || {}, target)
+      withActiveBot(ref, () => personaScope.run(persona, () => rt.tick())).catch((e: any) =>
+        log?.warn?.('local-diary: tick failed', e?.message || e),
+      )
     }
   }, 60_000)
 

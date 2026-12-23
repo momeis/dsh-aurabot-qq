@@ -38,6 +38,7 @@ test('同号用户与多机器人分别校验主人，见闻只来自同一机�
     text,
     chatId: roomKey({ platform, botId, type, id: '42' }),
   }))
+
   logs.push(
     { ...logs[0], selfId: 'previous-login', text: '旧登录数据' },
     { ...logs[0], personaId: 'other', text: '其他人格数据' },
@@ -59,8 +60,8 @@ test('同号用户与多机器人分别校验主人，见闻只来自同一机�
   for (const hint of read(first)) {
     assert.match(hint, /本账号群聊记录/)
     assert.match(hint, /同号频道独立记录/)
-    assert.match(hint, /其他人格数据/)
-    assert.match(hint, /旧登录数据/)
+    assert.doesNotMatch(hint, /其他人格数据/)
+    assert.doesNotMatch(hint, /旧登录数据/)
     assert.doesNotMatch(hint, /其他账号|第二位主人|旧流水数据|未授权群数据/)
   }
   cfg.adapterRanges = { home: { mode: 'exclude', channels: ['42'], private: true } }

@@ -46,6 +46,7 @@ export const features = {
   localSend: '发送本机文件',
   localWrite: '修改本机文本',
   relay: '跨会话发消息',
+  delegation: '子智能体委派',
   harness: '完整本机工具与命令',
 }
 export type Feature = keyof typeof features
@@ -61,7 +62,8 @@ const minimum: Partial<Record<Feature, number>> = {
   localSend: 4,
   localWrite: 4,
   relay: 5,
-  harness: 5,
+  delegation: 4,
+  harness: 4,
   planning: 4,
 }
 export function availableFeatures(rank: number) {
@@ -75,7 +77,7 @@ export function normalizePermissions(raw?: unknown): Permissions {
       return [
         id,
         availableFeatures(rank).filter(
-          (key) => value === undefined || (Array.isArray(value) && value.includes(key)),
+          (key) => value === undefined ? rank !== 4 || key !== 'harness' : Array.isArray(value) && value.includes(key),
         ),
       ]
     }),
@@ -85,10 +87,15 @@ const defaults = normalizePermissions()
 
 export function migratePermissions(raw: unknown, version: unknown): Permissions {
   const permissions = normalizePermissions(raw)
+  if (version == null || Number(version) < 3) {
+    for (const level of [permissions.level4, permissions.level5]) {
+      if (level.includes('tools') && !level.includes('delegation')) level.push('delegation')
+    }
+  }
   if (version != null || permissions.level2.includes('media')) return permissions
   const oldDefaults = Object.keys(defaults).every((id) => {
     const previous = id === 'level2' ? defaults[id].filter((key) => key !== 'media') : defaults[id]
-    return permissions[id].join() === previous.join()
+    return permissions[id].length === previous.length && previous.every(key => permissions[id].includes(key))
   })
   if (oldDefaults) permissions.level2 = [...defaults.level2]
   return permissions
@@ -106,9 +113,9 @@ export function permits(cfg: any, rank: number, key: Feature): boolean {
 }
 
 // Shell access subsumes every file operation. Never expose it as a fallback for a revoked grant.
-export const fullHost = (cfg: any) =>
+export const fullHost = (cfg: any, rank = 5) =>
   (['harness', 'localRead', 'localSend', 'localWrite', 'web'] as const).every((key) =>
-    permits(cfg, 5, key),
+    permits(cfg, rank, key),
   )
 
 export function permitsTool(cfg: any, rank: number, name: string) {
@@ -141,6 +148,7 @@ const toolFeatures: Record<string, Feature> = {
   send_file: 'localSend',
   edit_local_text: 'localWrite',
   send_message: 'relay',
+  task: 'delegation',
   device_control: 'harness',
 }
 export function toolFeature(name: string): Feature {

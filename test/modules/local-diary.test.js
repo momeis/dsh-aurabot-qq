@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../../packages/modules/local-diary/index.ts'
 import { roomKey } from '../../src/core/bot/room.ts'
+import { personaScope } from '../../src/persona/personas.ts'
 
 const PLATFORM = 'onebot'
 const BOT = 'bot-1'
@@ -13,7 +14,7 @@ const ownerPrivate = roomKey({ platform: PLATFORM, botId: BOT, type: 'private', 
 const otherPrivate = roomKey({ platform: PLATFORM, botId: BOT, type: 'private', id: '999999' })
 const groupRoom = roomKey({ platform: PLATFORM, botId: BOT, type: 'group', id: '888888' })
 
-function harness(rows = []) {
+function harness(rows = [], options = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'local-diary-'))
   const routes = new Map()
   const memory = []
@@ -24,9 +25,12 @@ function harness(rows = []) {
   let cmdAction = null
   const prompts = []
   const scopes = new Map()
-  const botConfig = { on: true, at: '23:30', catchUp: true, dir: '', mirror: true, inject: true, maxRows: 200, mainGroup: '' }
+  const botConfig = { on: true, at: '23:30', catchUp: true, dir: '', mirror: true, inject: true, maxRows: 200, mainGroup: '', ...(options.botConfig || {}) }
   const bot = { platform: PLATFORM, id: BOT, selfId: '10001', status: 'online' }
-  const rootConfig = { owners: [{ platform: PLATFORM, botId: BOT, userId: OWNER, role: 5 }] }
+  const rootConfig = {
+    owners: [{ platform: PLATFORM, botId: BOT, userId: OWNER, role: 5 }],
+    ...(options.persona ? { persona: options.persona } : {}),
+  }
   const ctx = {
     root: { config: rootConfig },
     config: botConfig,
@@ -36,7 +40,7 @@ function harness(rows = []) {
     chat: {
       chatLogOf: () => rows,
       runSystemTurn: async (name, title, prompt, opts) => {
-        prompts.push({ name, title, prompt, opts })
+        prompts.push({ name, title, prompt, opts, persona: personaScope.getStore() })
         return '今天走了很多路，风很轻。\n想和主人一起看晚霞。\n愿望：和你一直在一起\n心愿：明天也好好吃饭'
       },
     },
@@ -219,6 +223,44 @@ test('私人日记：/日记 只允许主人私聊触发', async () => {
     assert.match(sent[0], /日记写好了：/)
     const status = await h.call('GET', '/local-diary/status', { query: { platform: PLATFORM, botId: BOT } })
     assert.equal(status.count, 1)
+  } finally {
+    rmSync(h.dataDir, { recursive: true, force: true })
+  }
+})
+
+test('private diary timer runs as the bot-bound persona', async () => {
+  const BOUND = 'persona-mx1l3c62'
+  const h = harness([], {
+    persona: {
+      current: 'dafeiyu',
+      bindings: [{ platform: PLATFORM, botId: BOT, persona: BOUND }],
+    },
+    botConfig: { at: '00:00', catchUp: false },
+  })
+  try {
+    // The framework timer pins the global persona; the module must replace it with the bot binding.
+    personaScope.run('dafeiyu', () => h.tickFn())
+    for (let i = 0; i < 100 && h.memory.length === 0; i++) await new Promise((r) => setTimeout(r, 10))
+    assert.equal(h.prompts.length, 1)
+    assert.equal(h.prompts[0].persona, BOUND)
+    assert.equal(h.prompts[0].opts.roomTarget.id, OWNER)
+    assert.equal(h.memory.length, 1)
+  } finally {
+    rmSync(h.dataDir, { recursive: true, force: true })
+  }
+})
+
+test('private diary timer falls back to the current persona without a bot binding', async () => {
+  const h = harness([], {
+    persona: { current: 'dafeiyu', bindings: [] },
+    botConfig: { at: '00:00', catchUp: false },
+  })
+  try {
+    personaScope.run('old-persona', () => h.tickFn())
+    for (let i = 0; i < 100 && h.memory.length === 0; i++) await new Promise((r) => setTimeout(r, 10))
+    assert.equal(h.prompts.length, 1)
+    assert.equal(h.prompts[0].persona, 'dafeiyu')
+    assert.equal(h.memory.length, 1)
   } finally {
     rmSync(h.dataDir, { recursive: true, force: true })
   }

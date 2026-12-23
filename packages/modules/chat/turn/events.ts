@@ -80,7 +80,6 @@ export function createTurnEvents({
   refreshQueuedTools,
   closeGroupGate,
   isDisposed,
-  selfId,
   sessionToChat,
   store,
   findSession,
@@ -137,7 +136,7 @@ export function createTurnEvents({
         !st.suppressDelivery &&
         !chatId.startsWith('system:') &&
         getConfig().conversationContext?.enabled === true
-      const speakerId = enabled ? selfId() || '' : ''
+      const speakerId = enabled ? st.archiveSelf || '' : ''
       return async (receipt) => {
         if (enabled && receipt?.sent && getConfig().conversationContext?.enabled === true) {
           try {
@@ -347,6 +346,13 @@ export function createTurnEvents({
       slowNoticeSent.delete(key)
       clearSlowNotices(key)
       const turnToken = st.turnToken
+      const finish = () => release(chatId, turnToken ?? key)
+      // Capture before pending turns overwrite the archive fields and delivery is queued.
+      const impression = {
+        contextAt: st.archiveContextAt,
+        selfId: st.archiveSelf,
+        persona: st.archivePersona?.id || sessionPersona.get(key) || pnow(),
+      }
       if (turnToken?.blocked || turnToken?.superseded) {
         st.text = st.rawReplyText = ''
         st.thinking = null
@@ -450,16 +456,16 @@ export function createTurnEvents({
               agent.followup(msg).catch((error) => {
                 st.markerRetried = false
                 log.warn('重写请求失败：', error.message)
-                release(chatId)
+                finish()
               })
             } catch (error) {
               st.markerRetried = false
               log.warn('重写请求发不出去：', error.message)
-              release(chatId)
+              finish()
             }
           } else {
             st.markerRetried = false
-            release(chatId)
+            finish()
           }
           return
         } else {
@@ -472,6 +478,8 @@ export function createTurnEvents({
 
       const recordFinal = recordReceipt('turn:' + d.turn)
       if (st.pendingArchiveNamespace) {
+        st.archiveSelf = st.pendingArchiveSelf
+        st.pendingArchiveSelf = undefined
         st.archiveNamespace = st.pendingArchiveNamespace
         st.archivePersona = st.pendingArchivePersona
         st.pendingArchivePersona = undefined
@@ -593,7 +601,7 @@ export function createTurnEvents({
           recoverInput(chatId, key, batch)
           onTurnEnd?.({ ok: false, error: '本轮输入被模型服务拒绝' })
         } finally {
-          release(chatId, turnToken)
+          finish()
         }
         return
       }
@@ -614,7 +622,7 @@ export function createTurnEvents({
         } catch (error) {
           log.debug('本轮失败回执出错：', error.message)
         }
-        release(chatId, turnToken)
+        finish()
         return
       }
       st.errorRetried = false
@@ -630,7 +638,7 @@ export function createTurnEvents({
             })
           })
           .catch((error) => log.warn('工具前回复回执出错：', error.message))
-          .finally(() => release(chatId, turnToken))
+          .finally(finish)
       }
       if (!text) {
         try {
@@ -638,7 +646,7 @@ export function createTurnEvents({
         } catch (error) {
           log.debug('本轮结束回执出错：', error.message)
         }
-        return release(chatId, turnToken)
+        return finish()
       }
 
       if (suppressDelivery) {
@@ -647,7 +655,7 @@ export function createTurnEvents({
         } catch (error) {
           log.debug('本轮结束回执出错：', error.message)
         }
-        return release(chatId, turnToken)
+        return finish()
       }
 
       const rawReply = st.rawReplyText || text
@@ -656,6 +664,9 @@ export function createTurnEvents({
       const sendLast = () =>
         deliver(chatId, text, {
           rawReply,
+          impressionSource: !sys && sourceUserIds.length ? {
+            ...impression, speakers: sourceUserIds,
+          } : undefined,
           wantVoice,
           quoteIds,
           sourceUserId,
@@ -688,7 +699,7 @@ export function createTurnEvents({
               log.debug('本轮失败回执出错：', e.message)
             }
           })
-          .finally(() => release(chatId, turnToken))
+          .finally(finish)
       const pending = sendChain.get(chatId)
       if (pending) {
         const chained = pending.then(sendLast, sendLast)

@@ -77,14 +77,18 @@ export function createOneBotConnection(options: ConnectionOptions) {
     } catch (error) {
       if (current === generation) {
         options.log.warn('核对登录账号失败', error)
-        client.stop()
+        client.reconnect('核对 QQ 登录信息失败')
       }
       return
     }
     if (current !== generation) return
     const uin = String(info?.user_id ?? '')
     const expected = options.expectedAccount() ?? boundAccount
-    if (!uin || (expected !== undefined && uin !== expected)) {
+    if (!uin || uin === '0') {
+      client.reconnect('协议端尚未返回已登录的 QQ 账号')
+      return
+    }
+    if (expected !== undefined && uin !== expected) {
       wrongAccount = uin
       client.stop()
       return

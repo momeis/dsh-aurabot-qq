@@ -79,30 +79,23 @@ test('内置记忆页绑定 MemoryTab，内容插件通过独立扩展入口进�
   }
 })
 
-test('记忆条目只加载条目数据，三个标签反映当前选择', () => {
+test('记忆条目只加载条目数据，四个标签反映当前选择', () => {
   const p = load()
   const { tree } = p.render('MemoryTab', { ...memoryProps, memoryView: 'entries' })
   const tabs = findAll(tree, (n) => n.props?.role === 'tab')
-  assert.deepEqual(tabs.map(text), ['人物', '记忆条目', '跨会话记忆'])
-  assert.equal(tabs[1].props['aria-selected'], true)
+  assert.deepEqual(tabs.map(text), ['人物墙', '群印象', '时间轴', '记忆条目'])
+  assert.equal(tabs[3].props['aria-selected'], true)
   assert.ok(p.calls.some((c) => c.url.includes('/memories?')))
   assert.ok(p.calls.every((c) => !c.url.includes('/persona/')))
 })
 
-test('人物墙按需加载，跨会话共享设置不发人物或条目查询', () => {
+test('人物墙按需加载，不再展示独立共享设置', () => {
   const people = load()
   const { tree } = people.render('MemoryTab', { ...memoryProps, memoryView: 'person' })
   assert.ok(!text(tree).includes('关系星图'))
   assert.ok(text(tree).includes('人物墙'))
   assert.ok(people.calls.some((c) => c.url.includes('/persona/overview')))
-  const sharing = load()
-  const result = sharing.render('MemoryTab', {
-    ...memoryProps,
-    draft: { memory: { ...memoryProps.draft.memory, sharing: 'owner' } },
-    memoryView: 'sharing',
-  })
-  assert.match(text(result.tree), /仅主人私聊可知道群里的事情/)
-  assert.equal(sharing.calls.length, 0)
+  assert.doesNotMatch(text(tree), /跨会话记忆|共享范围/)
 })
 
 test('记忆标签支持点击并记住选择，旧星图值回到人物页', () => {
@@ -112,21 +105,20 @@ test('记忆标签支持点击并记住选择，旧星图值回到人物页', ()
   const tabs = findAll(tree, (n) => n.props?.role === 'tab')
   assert.equal(tabs[0].props['aria-selected'], true)
   for (const tab of tabs) tab.props.onClick()
-  assert.deepEqual(seen, ['person', 'entries', 'sharing'])
+  assert.deepEqual(seen, ['person', 'chats', 'timeline', 'entries'])
   for (const [old, expected] of [
     ['starmap', 'person'],
-    ['sharing', 'sharing'],
+    ['sharing', 'person'],
     ['entries', 'entries'],
   ]) {
     const fresh = load()
     fresh.store.set('aurabot.memory-view', old)
     const [value, select] = fresh.panelTest.usePanelSubview('aurabot.memory-view', 'person', [
       'entries',
-      'sharing',
     ])
     assert.equal(value, expected)
-    select('sharing')
-    assert.equal(fresh.store.get('aurabot.memory-view'), 'sharing')
+    select('entries')
+    assert.equal(fresh.store.get('aurabot.memory-view'), 'entries')
   }
 })
 

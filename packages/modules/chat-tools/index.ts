@@ -8,7 +8,7 @@ import { createFileReview, editText } from './local-review.ts'
 import { outputTool } from './workspace.ts'
 import { permits } from '../../../src/core/config/permissions.ts'
 import { groupOwnerTools } from '../../../src/chat/policy/rules/access.ts'
-import { authorizedGroup, receivesGroupMemory } from '../../../src/chat/memory-sharing.ts'
+import { canReadGroup, receivesGroupMemory } from '../../../src/chat/memory-sharing.ts'
 import { acceptsInbound } from '../../../src/chat/inbound/filter/global-access.ts'
 import { roomKey, roomOf as parseRoom, targetForAccount } from '../../../src/core/bot/room.ts'
 import { defineTool, str, int, bool, stripAuraToolPrefix } from '../../../src/tools/index.ts'
@@ -100,7 +100,7 @@ export function apply(ctx, config) {
           !canRecall() ||
           !self ||
           row.selfId !== self ||
-          (row.personaId && row.personaId !== persona) ||
+          row.personaId !== persona ||
           bot.selfId !== self ||
           row.forgottenAt ||
           row.kind === 'seen'
@@ -112,7 +112,7 @@ export function apply(ctx, config) {
           source.kind !== 'private' &&
           source.platform === target.platform &&
           source.botId === target.botId &&
-          authorizedGroup(ctx.root.config, source.platform, source.botId, source.id)
+          canReadGroup(ctx.root.config, chat.chatId, row.chatId, self, persona)
         )
       }
       const roomOf = (kind, id) =>
@@ -162,6 +162,7 @@ export function apply(ctx, config) {
                 .filter((row) => row.t >= cutoff && sharedRow(row))
               const ids = [...new Set(rows.map((row) => parseRoom(row.chatId).id))]
               const hit = await resolveGroup(bot, ids, group, target.type === 'private')
+              if (rows.some(row => !sharedRow(row))) return { ok: false, message: '群共享权限已变化' }
               if (hit.error) return { ok: false, message: hit.error }
               const records = rows.filter(
                 (row) => parseRoom(row.chatId).id === hit.id && sharedRow(row),
@@ -299,7 +300,8 @@ export function apply(ctx, config) {
             for (const day of from) {
               for (const l of hub.chatLogOf(day) || []) {
                 if (
-                  l.forgottenAt ||
+                  l.forgottenAt || l.selfId !== self || !self || bot.selfId !== self ||
+                  l.personaId !== (hub.personaOf?.(sessionId || '') || ctx.root.config.persona?.current) ||
                   (selectedRoom && l.chatId !== selectedRoom) ||
                   (l.chatId !== chat.chatId && !sharedRow(l))
                 )

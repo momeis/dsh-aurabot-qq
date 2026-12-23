@@ -113,20 +113,23 @@ test('不带 presetId 的普通后台调用照旧拿 aurabot-social（回归：�
   await work
 })
 
-test('#792 动态工具不会进入纯推理请求，拒绝工具响应并冷却，不回退到 Agent', async t => {
-  const s = setup(t)
-  const requests = []
-  s.fake.ctx.llm.stream = async function* (request) {
-    requests.push(request)
-    yield { type: 'text-delta', text: '不应返回混合响应' }
-    yield { type: 'block-end', block: { type: 'tool-call', name: 'cua_run_code' } }
-  }
-  const options = { level: 'full', noTools: true, key: 'workbench', maxOutputTokens: 731 }
-  await assert.rejects(s.run(options), /拒绝模型的工具调用/)
-  await assert.rejects(s.run(options), /冷却/)
-  assert.equal(requests.length, 1)
-  assert.equal(requests[0].maxTokens, 731)
-  assert.deepEqual(requests[0].tools ?? [], [])
-  assert.doesNotMatch(requests[0].system, /aura-tool-|cua_run_code/)
-  assert.equal(s.creates.length, 0)
-})
+for (const presetIdOverride of [false, true]) {
+  test('#792 纯推理拒绝工具响应并冷却，不回退到 Agent，指定预设=' + presetIdOverride, async t => {
+    const s = setup(t, { presetIdOverride })
+    const requests = []
+    s.fake.ctx.llm.stream = async function* (request) {
+      requests.push(request)
+      yield { type: 'text-delta', text: '不应返回混合响应' }
+      yield { type: 'block-end', block: { type: 'tool-call', name: 'cua_run_code' } }
+    }
+    const options = { level: 'full', noTools: true, key: 'workbench', maxOutputTokens: 731 }
+    if (presetIdOverride) options.presetId = 'aurabot-autotelic'
+    await assert.rejects(s.run(options), /拒绝模型的工具调用/)
+    await assert.rejects(s.run(options), /冷却/)
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].maxTokens, 731)
+    assert.deepEqual(requests[0].tools ?? [], [])
+    assert.doesNotMatch(requests[0].system, /aura-tool-|cua_run_code/)
+    assert.equal(s.creates.length, 0)
+  })
+}

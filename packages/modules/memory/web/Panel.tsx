@@ -16,7 +16,7 @@ import { Btn, Card, Empty, Fold, Row, Select, cx, useField } from '../../../../c
 import { AssocPreview, BotPersonaMemory, RecallLog } from './People.tsx'
 
 function MemoryTab({ memoryView, setMemoryView, st, draft, setDraft, toast }) {
-  const view = ['entries', 'sharing'].includes(memoryView) ? memoryView : 'person'
+  const view = memoryView || 'person'
   const tab = (id, label) => (
     <button
       key={id}
@@ -29,55 +29,23 @@ function MemoryTab({ memoryView, setMemoryView, st, draft, setDraft, toast }) {
       {label}
     </button>
   )
-  const f = useField(draft, setDraft)
   const seg = (
     <div className="ab-seg" role="tablist" aria-label="记忆子视图">
-      {tab('person', '人物')}
+      {tab('person', '人物墙')}
+      {tab('chats', '群印象')}
+      {tab('timeline', '时间轴')}
       {tab('entries', '记忆条目')}
-      {tab('sharing', '跨会话记忆')}
     </div>
   )
   return (
     <div className="ab-memory-panel">
       <style>{styles}</style>
       <div className="ab-flex ab-memory-tabs">{seg}</div>
-      {view === 'sharing' ? (
-        <Card
-          title="跨会话记忆"
-          desc="同一个机器人账号可以回忆最近 24 小时的授权群消息。每个聊天仍保留独立的会话记录。"
-        >
-          <Row label="共享范围">
-            {f.choices('memory.sharing', [
-              { value: 'off', label: '不跨会话记忆' },
-              { value: 'owner', label: '仅主人私聊可知道群里的事情' },
-              {
-                value: 'groups',
-                label: '所有群记忆共享',
-                desc: '授权群和主人私聊都可以回忆其他授权群的消息。',
-              },
-            ])}
-          </Row>
-          {draft.memory.sharing !== 'off' && (
-            <Row label="每个群的摘要条数">
-              {f.range('memory.sharedLines', 1, 30, 1, (value) => value + ' 条')}
-            </Row>
-          )}
-          {draft.memory.sharing !== 'off' && (
-            <Row
-              label="参与共享的群或频道"
-              hint="每行一个 ID。留空时使用该机器人白名单里的所有群。"
-            >
-              {f.list('memory.sharedGroups', { placeholder: '群或频道 ID' })}
-            </Row>
-          )}
-        </Card>
-      ) : (
-        <BotPersonaMemory toast={toast}>
-          {view === 'entries' && (
-            <MemoryPage st={st} draft={draft} setDraft={setDraft} toast={toast} />
-          )}
-        </BotPersonaMemory>
-      )}
+      <BotPersonaMemory toast={toast} page={view === 'person' ? 'wall' : view}>
+        {view === 'entries' && (
+          <MemoryPage st={st} draft={draft} setDraft={setDraft} toast={toast} />
+        )}
+      </BotPersonaMemory>
     </div>
   )
 }
@@ -169,8 +137,7 @@ function MemoryPage({ st, draft, setDraft, toast }) {
         {items}
       </Card>
     ) : null
-  return (
-    <div className="ab-grid">
+  const records = (
       <Fold
         title="翻一翻"
         icon="🔍"
@@ -209,13 +176,18 @@ function MemoryPage({ st, draft, setDraft, toast }) {
           </div>
         )}
       </Fold>
+  )
+  if (accounts.overview) return records
+  return (
+    <div className="ab-grid">
+      {records}
       <Card
         title="记忆开关与整理"
         right={f.sw('memory.enabled')}
         desc="长期记忆来自聊天中的主动记录、印象整理、空间日记和手动添加的内容。回复前会按当前话题查找相关记忆。"
       >
         <p className="ab-muted ab-small" style={{ marginTop: 0 }}>
-          记忆和会话记录跟随机器人账号。切换或删除人格后，原来的聊天仍能继续。
+          记忆按机器人账号和人格隔离。切换或删除人格不会删除原记录。
         </p>
         <div className="ab-grid ab-memory-stats" style={{ marginBottom: 12 }}>
           <div className="ab-card ab-stat">
@@ -810,7 +782,7 @@ function MemoryPage({ st, draft, setDraft, toast }) {
           <Row key="pc" label="人物画像总字数上限">
             {f.num('memory.profileChars', { min: 0 })}
           </Row>,
-          <Row key="ci" label="记住群印象" hint="只在对应的群里带上">
+          <Row key="ci" label="记住群印象" hint="包括短期话题见闻，主人私聊也可以回忆授权群的近况">
             {f.sw('memory.chatImpression')}
           </Row>,
           <Row key="cc" label="群印象字数上限">

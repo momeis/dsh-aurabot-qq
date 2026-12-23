@@ -26,40 +26,41 @@ export function registerPermissionRoutes({
   })
 
   route('/persona/targets', async (req) => {
-    const { platform, botId } = query(req)
-    const known = directory.list('channels', platform, botId || '', '', 100, 0).rows
-    const rows = new Map(
-      known
-        .filter((row) => row.kind !== 'private')
-        .map((row) => [
-          row.kind + ':' + row.id,
-          { id: row.id, kind: row.kind, name: row.alias || row.name || row.id },
-        ]),
-    )
-    for (const user of directory.list('users', platform, botId || '', '', 100, 0).rows)
-      rows.set('private:' + user.id, {
-        kind: 'private',
-        id: user.id,
-        name: user.alias || user.name || user.id,
-      })
+    const { platform, botId, groupsOnly } = query(req)
+    const rows = directory.conversationTargets(platform, botId || '', groupsOnly === '1')
     const online = bots
       .list()
       .filter((b) => b.platform === platform && (!botId || b.id === botId) && b.status === 'online')
     await Promise.all(
       online.map(async (b) => {
         const [friends, guilds] = await Promise.all([
-          b.getFriendList().catch(() => []),
+          groupsOnly === '1' ? [] : b.getFriendList().catch(() => []),
           b.getGuildList().catch(() => []),
         ])
-        for (const f of friends)
-          rows.set('private:' + f.id, { kind: 'private', id: f.id, name: f.name || f.id })
-        for (const g of guilds.slice(0, 50)) {
-          const channels = await b.getChannelList(g.id).catch(() => [])
-          const texts = channels.filter((c) => c.type === 'text')
-          if (!texts.length)
-            rows.set('group:' + g.id, { kind: 'group', id: g.id, name: g.name || g.id })
-          for (const c of texts)
-            rows.set('group:' + c.id, { kind: 'group', id: c.id, name: c.name || c.id })
+        for (const f of friends) {
+          const key = 'private:' + f.id
+          const known = rows.get(key)
+          if (!known || known.name === f.id)
+            rows.set(key, { kind: 'private', id: f.id, name: f.name || f.id })
+        }
+        const put = (id, name) => {
+          const key = rows.has('channel:' + id) ? 'channel:' + id : 'group:' + id
+          const known = rows.get(key)
+          rows.set(key, { kind: known?.kind || 'group', id, name: known?.name && known.name !== id ? known.name : name || id })
+        }
+        // OneBot 的群就是频道，逐群查询会再次请求整个群资料。
+        if (b.protocol === 'onebot' || b.protocol === 'onebot-v11') {
+          for (const g of guilds) put(g.id, g.name)
+          return
+        }
+        for (let i = 0; i < guilds.length; i += 4) {
+          const batch = guilds.slice(i, i + 4)
+          const channels = await Promise.all(batch.map(g => b.getChannelList(g.id).catch(() => [])))
+          batch.forEach((g, index) => {
+            const texts = channels[index].filter(c => c.type === 'text')
+            if (!texts.length) put(g.id, g.name)
+            for (const c of texts) put(c.id, c.name || (c.id === g.id ? g.name : ''))
+          })
         }
       }),
     )

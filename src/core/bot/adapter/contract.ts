@@ -38,7 +38,12 @@ export async function startAdapter(
   let online = false
   let closed = false
   const statusChanged = (reason?: string) => {
-    if (closed || !bot || runtime.signal?.aborted || registry.get(bot.id, platform) !== bot) return
+    if (closed || runtime.signal?.aborted) return
+    if (!bot) {
+      if (reason) options.statusChanged?.(reason)
+      return
+    }
+    if (registry.get(bot.id, platform) !== bot) return
     const next = bot.status === 'online'
     if (online !== next) {
       online = next

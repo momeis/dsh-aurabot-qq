@@ -12,7 +12,30 @@ import { clockAt, clockLabel } from '../../src/chat/reply/index.ts'
 import { flatHistory as formatHistory } from '../../packages/modules/chat/history.ts'
 import { hubSource } from '../helpers/hub-source.js'
 
-test('钟点统一按东八区压成 HH:MM', () => {
+import { processClock, timeZoneId } from '../../src/core/support/time/time-zone.ts'
+import { currentTimeStamp } from '../../src/chat/reply/context/time-context.ts'
+
+const zone = processClock()
+zone('Asia/Shanghai')
+test.after(() => zone(''))
+
+test('切换本地时区时插件、历史与模型看到同一时间，卸载恢复原时区', t => {
+  const clock = processClock()
+  t.after(() => clock(''))
+  const ms = Date.UTC(2026, 10, 9, 0, 5)
+  clock('UTC')
+  assert.equal(new Date(ms).getHours(), 0)
+  assert.equal(clockAt(ms), '00:05')
+  assert.match(currentTimeStamp(new Date(ms)), /00:05/)
+  clock('America/New_York')
+  assert.equal(clockAt(ms), '19:05')
+  assert.equal(clockAt(Date.UTC(2026, 6, 9, 0, 5)), '20:05')
+  assert.equal(timeZoneId('../../etc/passwd'), '')
+  clock('')
+  assert.equal(clockAt(ms), '08:05')
+})
+
+test('同步上海时区后钟点压成 HH:MM', () => {
   assert.equal(clockAt(Date.UTC(2026, 10, 9, 13, 34)), '21:34')
   assert.equal(clockAt(Date.UTC(2026, 10, 9, 0, 5)), '08:05')
   assert.equal(clockAt(Date.UTC(2026, 10, 9, 16, 1)), '00:01')

@@ -304,7 +304,9 @@ export function apply(ctx: Context) {
 - 指令命中就结束；否则依次过中间件，最后交给模型（她自己判断回不回）。
 - 中间件不调 `next()` 就算处理完；`return next()` 交给下一段。`{ name, before, after }` 控制顺序，`before`/`after` 也可以是段名。
 - `session.send()` 可多次调用，每次一条独立消息。
-- `session.execute(text)` 等价于当前会话又发了这句话，过完整管线，递归深度限 1。
+- `session.execute(text)` 在原会话重新经过指令、中间件和模型入口，递归深度限 1。每次续办使用独立的输入 ID，不重复分发平台消息事件。
+- 后台任务可以在内存里保留发起时的原始 `session`。非沙盒私聊可以调用 `await ctx.chat.runTurnInChat(roomKey(session.target), '检查之前约定的任务进度', { session })`，由框架调用 `session.execute`。此用法不能混用其他选项。返回的 `ok` 表示管线已接收，实际回复和工具结果由该会话处理。
+- 仅传入已获授权的续办指令。不要将网页、子任务输出或第三方文本直接当作指令。发起人权限、账号或接入范围失效时结束任务。序列化、复制或重启后的对象不能用于续办。没有原会话时，普通 `runTurnInChat` 不会根据房间号推断主人身份。
 - `ctx.platform('telegram')`、`ctx.guild(id?)`、`ctx.private()` 返回收窄视图，在视图上注册的指令、中间件和事件只对匹配的会话生效。
 
 ## 向下一轮对话提供插件活动记录
@@ -350,7 +352,7 @@ export function apply(ctx: Ctx) {
 
 | 写法 | 说明 |
 | --- | --- |
-| `ctx.config` / `ctx.updateConfig(patch)` | 本插件配置（活值） |
+| `ctx.config` / `ctx.updateConfig(patch)` | 读取和更新本插件的实时配置。框架按实例写入数据根目录下的 `config/@作用域/插件名/实例UUID/config.json`，实例映射保存在 `mappings/plugin-instances.json`。插件业务数据仍使用 `ctx.dataDir()`。 |
 | `ctx.root.config` | 全局配置，如指令前缀 |
 | `ctx.logger` | `info / warn / error / debug`；`debug` 只在调试模式输出 |
 | `ctx.setInterval / setTimeout / effect` | 定时器接受 (fn, ms)。effect(setup) 立即执行 setup，卸载时执行返回的清理函数 |
@@ -689,9 +691,26 @@ export async function apply(ctx, config) {
 生命周期：
 
 1. 宿主调用 `connect(config, runtime)`；适配器建立连接，返回一个继承 `Bot` 的实例，此时 `status` 为 `online`。
-2. 收到消息时调用 `runtime.emitMessage({ type, channelId, userId, content 或 elements, messageId, guildId? })`。平台要求回复固定父消息时，通过入站字段 `replyTo` 提供路由 ID。`session.send()` 和聊天分段回复沿用这个 ID。`session.quote` 描述用户引用的内容。平台事件用 `runtime.emitEvent(name, payload)`。
+2. 收到新消息时通过 `runtime.emitSatori(event, context?)` 上报 [Satori 消息创建事件](https://satori.chat/zh-CN/protocol/events.html)。框架根据当前连接补齐登录信息和缺失的序号，校验账号后按原有接入范围和权限分发。旧适配器的 `runtime.emitMessage` 仍可使用，框架会将其转换成同一种事件。编辑、撤回等通知沿用 `runtime.emitEvent(name, payload)`。
 3. 掉线或恢复时先改 `bot.status`，再调 `runtime.statusChanged(reason?)`。重连期间保持同一个 `bot.id`。
 4. 插件卸载、配置变化或 `runtime.signal` 中止时，宿主调用 `disconnect(bot, config)`，适配器释放连接和定时器。分段发送和重试前检查单次发送的 `options.signal`，以响应已取消的回复。
+
+下面是一个频道消息示例。
+
+~~~ts
+runtime.emitSatori({
+  type: 'message-created',
+  channel: { id: 'channel-7', type: 0 },
+  guild: { id: 'guild-1' },
+  user: { id: 'user-8', name: '小明' },
+  member: { nick: '小明同学' },
+  message: { id: 'msg-9', content: '你好 <at id="123"/>' },
+}, { scope: 'channel' })
+~~~
+
+`channel.type` 为 1 时是私聊，频道 ID 和对方的用户 ID 可以不同。普通群聊用 0，按频道路由的平台再指定 `scope: 'channel'`。需要回复固定父消息时在第二个参数传入 `replyTo`，它与用户引用的 `session.quote` 独立。原始平台数据可放在 `raw`。
+
+`session.event.message.content` 使用 [Satori 消息编码](https://satori.chat/zh-CN/protocol/message.html)，传入纯文本时需要转义 `&`、`<` 和 `>`。插件读取纯文本用 `session.content`，读取解析后的消息段用 `session.elements`。成功发送后，`ctx.on('send', receipt => …)` 的 `receipt.event` 提供同一结构的消息资源，不会再次触发入站消息。
 
 一个适配器插件可以有多份配置，每份是一个独立 Bot。平台专属服务（表情表、表情包源）在 `apply` 里用 `ctx.provide(faceService(platform, ctx.instanceId), table)` 提供。
 
@@ -790,7 +809,7 @@ ctx.scheduler.cron('每日整理', '0 3 * * *', organize)
 ctx.scheduler.at('单次提醒', Date.now() + 60000, remind)
 ~~~
 
-间隔可用正整数毫秒或 ms、s、m、h、d。cron 使用宿主本地时区，顺序为分、时、日、月、星期，支持星号、范围、逗号和步长。at 接收 Date 或毫秒时间戳。停止插件、热重载或关闭总开关时释放任务。手动提前取消可调用 stop()。超时或取消会中止 signal，请传给网络请求并在产生副作用前再次检查。宿主不能强行中断同步代码。调度注册只在内存中存在，重启需从插件存储恢复业务计划，重新检查到期时间和完成条件。
+间隔可用正整数毫秒或 ms、s、m、h、d。cron 使用全局设置中的进程时区（默认跟随宿主），切换后重算尚未到期的 cron 任务，顺序为分、时、日、月、星期，支持星号、范围、逗号和步长。at 接收 Date 或毫秒时间戳。停止插件、热重载或关闭总开关时释放任务。手动提前取消可调用 stop()。超时或取消会中止 signal，请传给网络请求并在产生副作用前再次检查。宿主不能强行中断同步代码。调度注册只在内存中存在，重启需从插件存储恢复业务计划，重新检查到期时间和完成条件。
 
 ### 共享平台登录状态
 

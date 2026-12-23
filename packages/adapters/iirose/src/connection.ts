@@ -1,3 +1,4 @@
+import { emitAdapterMessage } from '../../../../src/core/message/satori/event.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isIP } from 'node:net'
 import { isPrivateIp } from '../../../../src/core/net/index.ts'
@@ -234,7 +235,7 @@ export function roseConnection(
     if (messages.size > (config.sessionCacheSize || 500))
       messages.delete(messages.keys().next().value!)
     if (!history)
-      runtime.emitMessage({
+      emitAdapterMessage(runtime, {
         ...msg,
         type: direct ? 'private' : 'group',
         messageId: id,

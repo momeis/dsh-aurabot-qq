@@ -207,7 +207,9 @@ test('OneBot WebSocket 私聊发送同样默认等待五分钟', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const requests = []
   const original = globalThis.WebSocket
+  let socket
   globalThis.WebSocket = class {
+    constructor() { socket = this }
     readyState = 1
     send(request) {
       requests.push(JSON.parse(request))
@@ -217,6 +219,7 @@ test('OneBot WebSocket 私聊发送同样默认等待五分钟', async (t) => {
   const c = createOneBotClient({ endpoint: () => ({ wsUrl: 'ws://localhost' }), log: silent })
   try {
     c.start()
+    socket.onopen()
     const result = c.call('send_private_msg', {})
     let expired = false
     result.catch(() => {
@@ -232,6 +235,57 @@ test('OneBot WebSocket 私聊发送同样默认等待五分钟', async (t) => {
     c.stop()
     globalThis.WebSocket = original
   }
+})
+
+test('OneBot 握手卡住、只有 error 或登录未就绪时重连，迟到的连接不能重新上线', async (t) => {
+  const { createOneBotConnection } = await import('../../packages/adapters/qq/onebot-v11/src/connection.ts')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const original = globalThis.WebSocket
+  const sockets = []
+  globalThis.WebSocket = class {
+    readyState = 0
+    constructor() { sockets.push(this) }
+    close() { this.readyState = 3 }
+    send(body) { this.request = JSON.parse(body) }
+    async login(user_id) {
+      this.readyState = 1
+      this.onopen()
+      assert.equal(this.request.action, 'get_login_info')
+      this.onmessage({ data: JSON.stringify({ echo: this.request.echo, status: 'ok', data: { user_id } }) })
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+  }
+  const online = []
+  const conn = createOneBotConnection({
+    endpoint: () => ({ wsUrl: 'ws://localhost' }), log: silent,
+    enabled: () => true, expectedAccount: () => '12345',
+    onOnline: (bot) => online.push(bot.selfId), onState() {}, onOffline() {}, onEvent() {},
+  })
+  t.after(() => {
+    conn.client.stop()
+    globalThis.WebSocket = original
+  })
+  conn.client.start()
+  t.mock.timers.tick(15000)
+  assert.equal(sockets[0].readyState, 3)
+  t.mock.timers.tick(2000)
+  sockets[0].onopen()
+  assert.equal(sockets[0].request, undefined)
+  sockets[1].onerror()
+  t.mock.timers.tick(3000)
+  await sockets[2].login(0)
+  assert.equal(conn.verified, false)
+  t.mock.timers.tick(2000)
+  await sockets[3].login(12345)
+  assert.deepEqual(online, ['12345'])
+  sockets[3].onclose({ code: 1006 })
+  t.mock.timers.tick(2000)
+  await sockets[4].login(45678)
+  assert.equal(conn.wrongAccount, '45678')
+  assert.equal(conn.verified, false)
+  t.mock.timers.tick(60000)
+  assert.equal(sockets.length, 5)
+  assert.equal(online.length, 1)
 })
 
 test('超时不重试（可能已经发出去了，重试会重复）', async () => {

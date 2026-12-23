@@ -1,5 +1,5 @@
 import { isSecretMemory } from '../../../../src/core/store/memory-visibility.ts'
-import { authorizedGroup, receivesGroupMemory } from '../../../../src/chat/memory-sharing.ts'
+import { canReadGroup, receivesGroupMemory } from '../../../../src/chat/memory-sharing.ts'
 import { isOwnerRoom, ownersForRoom } from '../../../../src/core/config/owners.ts'
 import { isPrivateRoom, isSharedRoom, roomOf } from '../../../../src/core/bot/room.ts'
 import { join } from 'node:path'
@@ -250,7 +250,7 @@ export function createRecall(deps: Record<string, any>) {
         source.botId === room.botId &&
         item.selfId &&
         item.selfId === deps.accountSelfId?.(source.botId, source.platform) &&
-        authorizedGroup(cfg, source.platform, source.botId, source.id)
+        canReadGroup(cfg, id, item.chatId, item.selfId, item.personaId)
       )
     }
 

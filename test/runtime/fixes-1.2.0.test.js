@@ -451,7 +451,7 @@ test('@ 了别人时不算叫她，但只在开关打开时生效（#143）', as
 const privateChat = { kind: 'private', userId: '7', chatId: 'private:7#qq/adapter-onebot' }
 const currentGroup = { kind: 'group', groupId: '100', chatId: 'group:100#qq/adapter-onebot' }
 
-function historyTool({ mode = 'groups', chat = currentGroup, rows = [] } = {}) {
+function historyTool({ mode = 'owner', chat = currentGroup, rows = [] } = {}) {
   const scope = { platform: 'qq', botId: 'adapter-onebot' }
   const config = {
     files: { enabled: false },
@@ -534,7 +534,7 @@ test('非主人私聊无法读取其他群的流水', async () => {
 })
 
 test('群共享按授权群和消息锚点分页', async () => {
-  const { tool } = historyTool({ rows: [{ mid: '15', text: '较新消息' }] })
+  const { tool } = historyTool({ chat: privateChat, rows: [{ mid: '15', text: '较新消息' }] })
   const page = await tool.execute({ group: '200', before: '15' })
   assert.equal(page.ok, true)
   assert.match(page.message, /群 200 的记录/)

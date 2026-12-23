@@ -233,7 +233,7 @@ export function createModules({
     const databaseDriver = local?.manifest?.kind === 'service' && /\/database-/.test(id)
     return {
       enabled: builtin
-        ? !externalAdapter(builtin)
+        ? !externalAdapter(builtin) && id !== 'server-satori'
         : local?.localDevelopment === true && !local.hasInstalledCopy && !databaseDriver,
       ...getConfig().modules?.[id],
       ...(builtin?.kind === 'adapter' && { removed: false }),
@@ -1820,6 +1820,7 @@ export function createModules({
     shutdown,
     status,
     tasks: scheduler.list,
+    rescheduleCron: scheduler.rescheduleCron,
     create: createPlugin,
     remove: removeModule,
     promptFor,

@@ -12,7 +12,6 @@ import {
   ensurePurposeDay,
   ensurePurposeSchedule,
   planNextFire,
-  socialSkipReason,
   markPurposeDelivered,
   markPurposeSkip,
   applyPurposeOutcome,
@@ -43,7 +42,6 @@ export function createNudge(deps: Record<string, any>) {
     chatIdOf,
     nudgeFile,
     recentInbound,
-    socialRandom = Math.random,
     getConfig,
     hub,
     log,
@@ -51,7 +49,7 @@ export function createNudge(deps: Record<string, any>) {
 
   async function maybeNudge(cfg, config, state, now = Date.now()) {
     const su = cfg.speakUp || {}
-    if (!cfg.enabled || !su.enabled || !config.nudge || state.socialDay === 'rest') return false
+    if (!cfg.enabled || !su.enabled || !config.nudge) return false
     const recentMessages = channel?.recent() || []
     const lb = channel
       ? recentMessages.findLast((row) => row.role === 'assistant')
@@ -74,7 +72,7 @@ export function createNudge(deps: Record<string, any>) {
 
     const flag = readJson(nudgeFile(), {})
     if (flag.nudgedFor === lb.at) return false
-    if (socialSkipReason(state, now, socialRandom, false) || Math.random() >= 0.5) {
+    if (Math.random() >= 0.5) {
       writeJson(nudgeFile(), { ...flag, nudgedFor: lb.at })
       return false
     }
@@ -128,7 +126,7 @@ export function createNudge(deps: Record<string, any>) {
       const draftTurn = {}
       const text = cleanPurposeMessages(await channel.generate(prompt, draftTurn), {}, getConfig())
       if (!text) return 'silent'
-      return (await channel.send(text, false, 'purpose-nudge', draftTurn)) ? 'sent' : 'unknown'
+      return (await channel.send(text, 'purpose-nudge', draftTurn)) ? 'sent' : 'unknown'
     }
     const chatId = chatIdOf(cfg)
     if (typeof hub.runTurnInChat !== 'function') {

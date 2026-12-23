@@ -8,6 +8,7 @@ import * as telegramPlugin from './adapters/telegram/src/plugin.ts'
 import * as satoriPlugin from './adapters/satori/src/plugin.ts'
 import * as outboundFilter from './modules/outbound-filter/index.ts'
 import * as llm from './modules/llm/index.ts'
+import * as serverSatori from './modules/server-satori/index.ts'
 import * as httpService from './modules/http/index.ts'
 import * as python from './modules/python/index.ts'
 import * as ffmpeg from './modules/ffmpeg/index.ts'
@@ -48,6 +49,7 @@ const entries: Array<[string, Record<string, any>]> = [
   ['database', database],
   ['subscriptions', subscriptions],
   ['http', httpService],
+  ['server-satori', serverSatori],
   ['browser', browser],
   ['ffmpeg', ffmpeg],
   ['python', python],

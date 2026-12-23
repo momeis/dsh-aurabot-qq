@@ -243,6 +243,20 @@ export function createOneBotClient({
     })
   }
 
+  function disconnect(sock, reason: string) {
+    if (ws !== sock || stopped) return
+    ws = null
+    clearTimeout(timer)
+    for (const [k, p] of pending) {
+      clearTimeout(p.t)
+      p.reject(new OneBotError(p.action, { message: '连接断开' }, { uncertain: true }))
+      pending.delete(k)
+    }
+    try { sock.close() } catch {}
+    setState('disconnected', reason)
+    schedule()
+  }
+
   function connect() {
     if (stopped) return
 
@@ -261,11 +275,15 @@ export function createOneBotClient({
       sock = new WebSocket(url.href)
     } catch (error) {
       log.warn('WS 连接失败：', error.message)
+      setState('disconnected', '无法创建 QQ 网关连接，请检查 WebSocket 地址')
       schedule()
       return
     }
     ws = sock
+    timer = setTimeout(() => disconnect(sock, '连接 QQ 网关超时'), 15_000)
     sock.onopen = () => {
+      if (ws !== sock || stopped) return
+      clearTimeout(timer)
       hasConnected = true
       backoff = RECONNECT_MIN
       setState('connected')
@@ -301,20 +319,8 @@ export function createOneBotClient({
         }
       }
     }
-    sock.onclose = (ev) => {
-      if (ws !== sock) return
-      ws = null
-      for (const [k, p] of pending) {
-        clearTimeout(p.t)
-        p.reject(new OneBotError(p.action, { message: '连接断开' }, { uncertain: true }))
-        pending.delete(k)
-      }
-      if (!stopped) {
-        setState('disconnected', `code ${ev?.code ?? ''}`)
-        schedule()
-      }
-    }
-    sock.onerror = () => {}
+    sock.onclose = (ev) => disconnect(sock, 'QQ 网关已断开，状态码 ' + ev.code)
+    sock.onerror = () => disconnect(sock, '无法连接 QQ 网关，请检查协议端和 WebSocket 配置')
   }
 
   function schedule() {
@@ -329,6 +335,9 @@ export function createOneBotClient({
   return {
     call,
     isConnected: () => state === 'connected',
+    reconnect(reason: string) {
+      if (ws) disconnect(ws, reason)
+    },
     start() {
       if (!stopped) return
       explicitlyStopped = false

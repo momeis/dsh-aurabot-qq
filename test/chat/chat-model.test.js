@@ -462,4 +462,9 @@ test('群聊角色只列出所选 OneBot 的群号与名称', async () => {
   mock.state.groups = [{ group_id: 888, group_name: '交流群', member_count: 20 }]
   const result = (await fake.call('/group-roles/groups?botId=adapter-onebot&platform=qq')).json()
   assert.deepEqual(result.groups, [{ id: '888', name: '交流群' }])
+  const targets = (await fake.call('/persona/targets?platform=qq&botId=adapter-onebot&groupsOnly=1')).json()
+  assert.ok(targets.rows.every(row => row.kind !== 'private'))
+  assert.deepEqual(targets.rows.find(row => row.id === '888'), { kind: 'group', id: '888', name: '交流群' })
+  const all = (await fake.call('/persona/targets?platform=qq&groupsOnly=0')).json()
+  assert.ok(all.rows.some(row => row.id === '888' && row.name === '交流群'))
 })

@@ -96,7 +96,8 @@ test('拒绝批次在重启后仍被过滤，新会话成功只清计数，迟�
   const batch = { ids: ['10', '11'], evidence: ['e1', 'e2'] }
   first.rejectInput(chat, sessionKey('bad'), batch)
   const second = open()
-  assert.equal(second.archiveNamespace('99'), first.archiveNamespace('100'))
+  assert.equal(second.archiveNamespace('100'), first.archiveNamespace('100'))
+  assert.notEqual(second.archiveNamespace('99'), first.archiveNamespace('100'))
   assert.deepEqual(second.rejection(chat), { ...batch, failures: 1 })
   assert.deepEqual(second.filterHistory(chat, [{ id: '9' }, { id: '10' }, { id: '11' }]), [{ id: '9' }])
   const restored = second.map()

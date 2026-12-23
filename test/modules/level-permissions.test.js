@@ -34,6 +34,7 @@ test('等级默认值、空选、非法越级及所有者身份', () => {
       localRead: 4,
       localWrite: 4,
       localSend: 4,
+      delegation: 4,
       harness: 5,
       relay: 5,
     }))
@@ -49,7 +50,7 @@ test('等级默认值、空选、非法越级及所有者身份', () => {
   assert.deepEqual(permissions.level0, [])
   assert.deepEqual(permissions.level1, [])
   assert.deepEqual(permissions.level2, ['web'])
-  assert.deepEqual(permissions.level4, [])
+  assert.deepEqual(permissions.level4, ['harness'])
   assert.equal(fullHost({ permissions }), false)
   assert.deepEqual(normalize({ permissions }).permissions, permissions)
 })

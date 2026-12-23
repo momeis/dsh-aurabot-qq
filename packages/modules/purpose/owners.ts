@@ -1,6 +1,7 @@
+import { privacyScope } from '../../../src/chat/memory-sharing.ts'
+import type { GroupActivity } from '../memory/activity.ts'
 import { isSandboxBot } from '../../../src/core/config/owners.ts'
 import { inRange } from '../../../src/core/bot/adapter-range.ts'
-import { pendingSocialText } from './impl/module/follow-up.ts'
 import { accountSettings } from '../../../src/chat/proactive-settings.ts'
 import { roomKey } from '../../../src/core/bot/room.ts'
 import { boundPersona } from '../../../src/persona/bindings.ts'
@@ -55,7 +56,6 @@ export interface OwnerChannel {
   review(prompt: string): Promise<string>
   send(
     text: string,
-    literalReminder?: boolean,
     proactiveCause?: string,
     turn?: object,
   ): Promise<boolean>
@@ -114,18 +114,18 @@ export function openOwnerChannel(
     friend === !ownerTargets(ctx).some((row) => targetKey(row) === key)
   let sentRevision = 0
   let sendQueue = Promise.resolve()
-  function prepare(prompt: string, appointment = false) {
+  function prepare(prompt: string) {
     if (!available()) return
     const source = timeline()
     const card = persona()
     const state = snapshot()
+    const privacy = privacyScope(ctx.root.config)
     const preparedAt = Date.now()
     const revision = sentRevision
-    if (state.busy && !appointment) return
+    if (state.busy) return
     const latestUser = (rows: ConversationLine[]) => rows.findLast((row) => row.role === 'user')
     const valid = (continuing = false) => {
-      if (!available() || source !== timeline() || persona().id !== card.id) return false
-      if (appointment) return true
+      if (privacy !== privacyScope(ctx.root.config) || !available() || source !== timeline() || persona().id !== card.id) return false
       if (!continuing && revision !== sentRevision) return false
       if (Date.now() - preparedAt > 120_000) return false
       const now = snapshot()
@@ -150,11 +150,14 @@ export function openOwnerChannel(
         before?.speaker === after?.speaker
       )
     }
-    const generate = (publish: boolean) =>
-      ctx.llm.generate({
+    const generate = (publish: boolean) => {
+      const model = ctx.chat.modelFor?.({ roomTarget: target })
+      return ctx.llm.generate({
+        model: model ?? undefined,
         system: [
           card.body,
-          currentTimeLine(new Date()),
+          !friend && ctx.get<GroupActivity>('group-activity')?.brief?.(roomKey(target), self, card.id),
+          currentTimeLine(new Date(Date.now())),
           '你正在' +
             target.platform +
             (friend ? '的朋友私聊' : '的主人私聊') +
@@ -173,6 +176,7 @@ export function openOwnerChannel(
         }),
         maxTokens: 900,
       })
+    }
     return { valid, generate, card }
   }
   const drafts = new WeakMap<object, ReturnType<typeof prepare>>()
@@ -188,23 +192,19 @@ export function openOwnerChannel(
   }
   async function sendDraft(
     text: string,
-    literalReminder: boolean,
     proactiveCause: string,
     turn: object,
   ) {
-    const expected = literalReminder ? prepare('', true) : drafts.get(turn)
-    if (!literalReminder) drafts.delete(turn)
+    const expected = drafts.get(turn)
+    drafts.delete(turn)
     if (!expected?.valid()) return false
-    if (!literalReminder) text = pendingSocialText(snapshot().messages, text)
     if (!text) return false
     const { card } = expected
     const account = ctx.bots.get(target.botId, target.platform)
     if (!account || account.selfId !== self) return false
     let sent = false
     const source = timeline()
-    for (const { body, framed } of literalReminder
-      ? [{ body: text, framed: false }]
-      : splitReplyMessages(text, true)) {
+    for (const { body, framed } of splitReplyMessages(text, true)) {
       const content = framed ? spokenText(fromSatori(body)).trim() : body
       if (!content) continue
       if (!expected.valid(sent)) return sent
@@ -271,8 +271,8 @@ export function openOwnerChannel(
       const answer = await turn.generate(false)
       return turn.valid() ? answer : ''
     },
-    send(text, literalReminder = false, proactiveCause = 'purpose', turn = defaultTurn) {
-      const deliver = () => sendDraft(text, literalReminder, proactiveCause, turn)
+    send(text, proactiveCause = 'purpose', turn = defaultTurn) {
+      const deliver = () => sendDraft(text, proactiveCause, turn)
       const result = sendQueue.then(deliver)
       sendQueue = result.then(
         () => {},

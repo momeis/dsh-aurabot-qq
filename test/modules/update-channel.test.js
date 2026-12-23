@@ -132,6 +132,7 @@ test('本地开发直接比较 GitHub v2，版本号相同也能提示新提交�
     pkg, commit: revision, channel: () => 'source',
     sourceHead: async () => next.commit,
     fetchImpl: async (url) => {
+      if (url.endsWith('/' + next.commit + '/package.json')) return Response.json(pkg)
       assert.ok(url.endsWith('/compare/' + commit + '...' + next.commit + '?per_page=10'))
       return Response.json({ status: 'ahead', ahead_by: 1, commits: [{ commit: { message: '更新' } }] })
     },
@@ -139,7 +140,9 @@ test('本地开发直接比较 GitHub v2，版本号相同也能提示新提交�
   const current = await source(next.commit)
   assert.match(current.message, /最新提交/)
   assert.equal(current.newer, false)
+  assert.equal(current.latest, pkg.version)
   const newer = await source(commit)
+  assert.equal(newer.latest, pkg.version)
   assert.equal(newer.newer, true)
   assert.equal(newer.commit, next.commit)
   assert.equal(newer.download, undefined)

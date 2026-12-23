@@ -13,7 +13,7 @@ export function apply(ctx: PluginContext) {
       const groups = await bot.getGuildList()
       return { ok: true, groups: groups.map(({ id, name }) => ({ id: String(id), name })) }
     } catch {
-      return { ok: false, message: '无法获取群列表，请直接填写群聊或频道 ID。' }
+      return { ok: false, message: '无法获取群列表，请检查机器人连接后重试。' }
     }
   })
 }

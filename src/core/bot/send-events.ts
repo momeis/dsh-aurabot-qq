@@ -1,3 +1,5 @@
+import { adapterMessage, messageEvent } from '../message/satori/event.ts'
+import type { MessageEvent } from '../../types/core/session.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { BotLike } from '../../types/adapter/bot.ts'
 import type { Target } from '../../types/core/target.ts'
@@ -14,6 +16,7 @@ export interface SendEvent {
   target: Target
   elements: Element[]
   messageId?: string
+  event?: MessageEvent
 }
 
 type SendContext = { bot: BotLike } & Pick<
@@ -168,7 +171,18 @@ export function createSendEvents(
         const key = JSON.stringify([channelId, receipt.id])
         if (emitted.has(key)) continue
         emitted.add(key)
-        await emit('send', { ...data, channelId, messageId: receipt.id })
+        const sent = adapterMessage({
+          type: target.type,
+          channelId: channelId ?? target.id,
+          userId: login,
+          author: { id: login, isBot: true },
+          elements: data.elements,
+          messageId: receipt.id,
+        })
+        await emit('send', {
+          ...data, channelId, messageId: receipt.id,
+          event: messageEvent(bot, sent.event, sent.context),
+        })
       }
     }
     return result

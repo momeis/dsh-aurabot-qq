@@ -299,9 +299,11 @@ test('提炼保存发言人和状态，传闻猜测不进档案，机器人和�
   assert.doesNotMatch(extractCalls(s)[0].text, /注入的秘密|更多秘密|机器人编的事情/)
   mem.add({ text: '小花喜欢画画', about: B, source: 'tool' })
   mem.add({ text: '小花喜欢跑步', about: B, source: 'tool' })
+  mem.add({ text: '小花喜欢爬山', about: B, source: 'tool', chatId: privateChat(B).chatId })
   await mem.buildProfile(B)
   const profile = s.calls.filter((x) => x.system.includes('人物小档案')).at(-1)
-  assert.match(profile.text, /小花喜欢游泳/)
+  assert.match(profile.text, /小花喜欢爬山/)
+  assert.doesNotMatch(profile.text, /小花喜欢游泳/, '群聊事实不进入跨会话人物卡')
   assert.doesNotMatch(profile.text, /小花喜欢咖啡|小花可能去上海/)
 })
 
@@ -335,13 +337,14 @@ test('群公共记忆只在本群和主人私聊出现，不能携带主人私�
     /群每周五/,
   )
   assert.doesNotMatch(mem.recallHint(privateChat(A), '每周五晚上一起打游戏'), /群每周五/)
+  // 授权群无需另设共享级别。
   assert.match(mem.recallHint(privateChat(OWNER), '每周五晚上一起打游戏'), /群每周五/)
   assert.doesNotMatch(
     mem.recallHint(groupChat('777'), '晚上一起打游戏', '', '', [OWNER, A]),
     /主人晚上/,
   )
   s.cfg.inboundAccess.groups.push({ platform: 'qq', id: '888' })
-  assert.match(mem.recallHint(groupChat('888'), '每周五晚上一起打游戏', '', '', [A]), /群每周五/)
+  assert.doesNotMatch(mem.recallHint(groupChat('888'), '每周五晚上一起打游戏', '', '', [A]), /群每周五/)
   s.cfg.memory.sharing = 'off'
   assert.doesNotMatch(mem.recallHint(privateChat(OWNER), '每周五晚上一起打游戏'), /群每周五/)
   s.cfg.memory.sharing = 'owner'
@@ -802,6 +805,7 @@ test('主人模式只汇总授权群，不向其他私聊或群透露私聊内�
     r(`private:${A}#qq/adapter-onebot`, '小花', A, '小花私下说的秘密内容'),
     ...busy,
   ])
+
   const hint = s.make().recallHint(privateChat(OWNER), '群里说了什么')
   assert.ok(hint.length > 0)
   assert.match(hint, /冷清群里我说过/, '活跃的群不能占满名额')
@@ -903,4 +907,20 @@ test('清理前的流水不占提炼预算，当天仍可从新私聊生成事�
   assert.doesNotMatch(extractCalls(s)[0].text, /旧内容/)
   assert.equal(mem.list('').find((item) => item.about === A)?.text, '小明最近在学习水彩')
   assert.equal(reflectCalls(s).length, 1, '清理前当天整理过也可以重新写经验')
+})
+
+test('群内仅按在场发言人查找名称关系，不覆盖已有账号或其他群的关系', t => {
+  const s = setup(t)
+  const room = groupChat('777')
+  s.putState({
+    items: [], profiles: { [A]: { name: '小明', alias: '明明' } },
+    relations: [
+      { chatId: room.chatId, subj: '明明', pred: '认识', obj: '小河' },
+      { chatId: room.chatId, subj: '小明', subjQq: B, pred: '认识', obj: '小鱼' },
+      { chatId: groupChat('778').chatId, subj: '小明', pred: '认识', obj: '小叶' },
+    ],
+  })
+  const mem = s.make()
+  assert.equal(mem.lookupPerson(room, A, [A]).message, '明明 认识 小河')
+  assert.equal(mem.lookupPerson(room, A, [B]).message, '没什么印象')
 })

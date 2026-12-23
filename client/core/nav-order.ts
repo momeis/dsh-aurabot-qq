@@ -56,6 +56,12 @@ export const NAV_ORDER_EVENT = 'aurabot:nav-order-changed'
 export const SETTINGS_GROUP_NAMES = ['控制台', '平台', '服务', '内置插件', '插件'] as const
 const visibleKey = 'aurabot.nav-kept-visible'
 const environmentServices = new Set(['browser', 'ffmpeg', 'python'])
+export function autoArchived(mod): boolean {
+  return Boolean(mod?.builtin && (
+    (mod.id === 'server-satori' && !mod.enabled) ||
+    ['gif-to-grid', 'database-sqlite', 'http'].includes(mod.id)
+  )) || environmentReady(mod)
+}
 export function environmentReady(mod): boolean {
   return Boolean(
     mod?.builtin &&

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  autoArchived,
   environmentReady,
   emptyOrder,
   mergedOrder,
@@ -13,6 +14,13 @@ import { sidebarBounds, sidebarWidth } from '../../client/core/nav-resize.ts'
 import { readAppearance, resolvedKey } from '../../client/tabs/system/theme-state.ts'
 import { themes, tokens } from '../../src/core/config/themes.ts'
 import { schemeIds } from '../../src/core/config/appearance-css.ts'
+
+test('未开启的内置 Satori 服务端默认收纳', () => {
+  const mod = { builtin: true, id: 'server-satori', enabled: false }
+  assert.equal(autoArchived(mod), true)
+  assert.equal(autoArchived({ ...mod, enabled: true }), false)
+  assert.equal(autoArchived({ ...mod, builtin: false }), false)
+})
 
 test('只自动收纳已正常运行且检测通过的内置环境服务', () => {
   const base = {

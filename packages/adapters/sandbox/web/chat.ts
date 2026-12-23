@@ -1,3 +1,5 @@
+import { exclusivePlayback, showOriginal } from './preview.ts'
+import { feedRow } from './feed-row.ts'
 import { microphoneButton } from './microphone.ts'
 import type { SandboxMessage, SandboxSnapshot } from '../protocol.ts'
 import type { Element as MessageElement } from '../../../../src/types/core/element.ts'
@@ -33,8 +35,26 @@ const log = document.querySelector<HTMLElement>('#log')!
 const form = document.querySelector<HTMLFormElement>('#send')!
 const input = form.querySelector<HTMLInputElement>('#text')!
 const conversations = document.querySelector<HTMLElement>('#conversations')!
-const roomTitle = document.querySelector<HTMLElement>('#room-title')!
-const memberCount = document.querySelector<HTMLElement>('#member-count')!
+const layout = document.querySelector<HTMLElement>('.friend-view')!
+const accordion = document.querySelector<HTMLButtonElement>('.robot-accordion-header')!
+const latest = document.querySelector<HTMLButtonElement>('#latest')!
+const summaries = new Map<string, { text: string; time: string }>()
+exclusivePlayback(log)
+const syncWidth = () => {
+  layout.parentElement!.dataset.compact = String(innerWidth <= 650)
+}
+syncWidth()
+window.addEventListener('resize', syncWidth)
+document.querySelector<HTMLButtonElement>('.feed-back')!.onclick = () => {
+  layout.dataset.chat = 'false'
+  log.querySelectorAll<HTMLMediaElement>('video,audio').forEach(node => node.pause())
+}
+accordion.onclick = () => {
+  conversations.hidden = !conversations.hidden
+  accordion.setAttribute('aria-expanded', String(!conversations.hidden))
+  accordion.parentElement!.classList.toggle('expanded', !conversations.hidden)
+}
+const filter = document.querySelector<HTMLInputElement>('#filter')!
 const groupSpeakers = document.querySelector<HTMLElement>('#group-speakers')!
 const addUser = document.querySelector<HTMLButtonElement>('#add-user')!
 const suggestions = document.querySelector<HTMLElement>('#suggestions')!
@@ -230,84 +250,71 @@ try {
   if (sessionStorage.getItem('aurabot.sandbox.room') === 'private') activeKind = 'private'
 } catch {}
 
+function roomKey() {
+  return activeKind === 'group' ? '' : activeUserId
+}
+
 function renderConversationList() {
+  const contacts = [{ id: '', name: '沙盒群聊' }, ...usersList]
   conversations.replaceChildren()
-  const adminUser = usersList.find((u) => u.id === 'admin') ||
-    usersList[0] || { id: 'admin', name: 'Admin' }
-  const guests = usersList.filter((u) => u.id !== adminUser.id)
-  memberCount.textContent = `共 ${usersList.length + 1} 个对话`
-
-  const addItem = (
-    itemKind: RoomKind,
-    userId: string,
-    title: string,
-    subtitle: string,
-    badge: string,
-    avatarText: string,
-    isGroup = false,
-  ) => {
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.role = 'option'
-    const selected = itemKind === activeKind && (itemKind === 'group' || userId === activeUserId)
-    btn.className = 'im-conv-item' + (selected ? ' is-active' : '')
-    btn.setAttribute('aria-selected', String(selected))
-    btn.dataset.kind = itemKind
-    btn.dataset.userId = userId
-
+  for (const { id, name } of contacts) {
+    const selected = roomKey() === id
+    const item = document.createElement('button')
+    item.value = id
+    item.className = 'friend-body' + (selected ? ' active' : '')
+    item.setAttribute('aria-current', String(selected))
     const avatar = document.createElement('span')
-    avatar.className = 'im-conv-avatar' + (isGroup ? ' is-group' : '')
-    avatar.textContent = avatarText
-
-    const body = document.createElement('span')
-    body.className = 'im-conv-body'
-    const top = document.createElement('span')
-    top.className = 'im-conv-top'
-    const nameEl = document.createElement('b')
-    nameEl.textContent = title
-    const tagEl = document.createElement('small')
-    tagEl.className = 'im-conv-badge'
-    tagEl.textContent = badge
-    top.append(nameEl, tagEl)
-    const subEl = document.createElement('small')
-    subEl.className = 'im-conv-sub'
-    subEl.textContent = subtitle
-    body.append(top, subEl)
-    btn.append(avatar, body)
-    btn.onclick = () => selectConversation(itemKind, userId)
-    conversations.append(btn)
-  }
-
-  addItem(
-    'private',
-    adminUser.id,
-    adminUser.name,
-    '管理员私聊 · 主人视角',
-    '私聊',
-    adminUser.name.slice(0, 1).toUpperCase(),
-  )
-
-  addItem(
-    'group',
-    'sandbox-1',
-    '沙盒群聊',
-    `群成员 ${usersList.length + 1} 人（含机器人）`,
-    '群聊',
-    '群',
-    true,
-  )
-
-  for (const guest of guests) {
-    addItem(
-      'private',
-      guest.id,
-      guest.name,
-      `以 ${guest.name} 身份私聊`,
-      '私聊',
-      guest.name.slice(0, 1).toUpperCase(),
-    )
+    avatar.className = 'feed-avatar'
+    avatar.textContent = id ? Array.from(name)[0] : '群'
+    const title = document.createElement('span')
+    title.className = 'feed-title'
+    const label = document.createElement('strong')
+    label.textContent = name
+    const preview = document.createElement('small')
+    const summary = summaries.get(id)
+    preview.textContent = (id ? '私聊' : '群聊') + ' · ' + (summary?.text || id || usersList.length + ' 位模拟用户')
+    const time = document.createElement('time')
+    time.textContent = summary?.time || ''
+    title.append(label, preview)
+    item.append(avatar, title, time)
+    item.onclick = () => {
+      layout.dataset.chat = 'true'
+      if (!selected) filter.value = ''
+      selectConversation(id ? 'private' : 'group', id)
+      log.scrollTop = log.scrollHeight
+    }
+    conversations.append(item)
+    if (selected) {
+      document.querySelector('#room-avatar')!.textContent = avatar.textContent
+      document.querySelector('#room-name')!.textContent = name
+      document.querySelector('#room-info')!.textContent = id ? '私聊 · ' + id : '群聊 · sandbox-1'
+    }
   }
 }
+
+function previewLast() {
+  const last = log.lastElementChild
+  const key = roomKey()
+  const item = conversations.querySelector('.active')
+  if (!item) return
+  if (!last) {
+    summaries.delete(key)
+    return renderConversationList()
+  }
+  const bubble = last.querySelector('.bubble')!
+  const body = bubble.querySelector('img') ? '[图片]' : bubble.querySelector('audio') ? '[语音]' :
+    bubble.querySelector('video') ? '[视频]' : (bubble.textContent || '').slice(0, 60)
+  const text = last.querySelector('.feed-sender span')!.textContent + '：' + body
+  const time = last.querySelector('time')!.textContent!.slice(0, 5)
+  summaries.set(key, { text, time })
+  item.querySelector('small')!.textContent = (key ? '私聊' : '群聊') + ' · ' + text
+  item.querySelector('time')!.textContent = time
+}
+
+function match(row: HTMLElement) {
+  row.hidden = !(row.textContent || '').toLowerCase().includes(filter.value.trim().toLowerCase())
+}
+filter.oninput = () => rows.forEach(match)
 
 function renderGroupSpeakers() {
   const isGroup = activeKind === 'group'
@@ -334,11 +341,6 @@ function renderGroupSpeakers() {
       } catch {}
       renderGroupSpeakers()
       refreshHeader()
-      for (const row of rows.values()) {
-        const uid = row.dataset.userId || ''
-        const dir = row.dataset.direction || ''
-        row.className = 'row ' + (dir === 'in' && uid === currentActorId() ? 'me' : 'out')
-      }
     }
     groupSpeakers.append(chip)
   }
@@ -347,11 +349,9 @@ function renderGroupSpeakers() {
 function refreshHeader() {
   if (activeKind === 'group') {
     const speaker = usersList.find((u) => u.id === groupSpeakerId) || usersList[0]
-    roomTitle.textContent = `沙盒群聊（${usersList.length + 1}人）`
     input.placeholder = `以 ${speaker?.name || 'Admin'} 身份在群聊中发言…`
   } else {
     const target = usersList.find((u) => u.id === activeUserId) || usersList[0]
-    roomTitle.textContent = `${target?.name || 'Admin'} · 私聊`
     input.placeholder = `以 ${target?.name || 'Admin'} 身份发送私聊消息…`
   }
 }
@@ -429,7 +429,6 @@ suggestions.onkeydown = (event) => {
   else options[Math.min(options.length - 1, index + (event.key === 'ArrowUp' ? -1 : 1))].focus()
 }
 
-let currentVoice: HTMLAudioElement | undefined
 function voicePlayer(audio: HTMLAudioElement, fallback: HTMLAnchorElement) {
   const player = document.createElement('div')
   player.className = 'voice-player'
@@ -458,10 +457,6 @@ function voicePlayer(audio: HTMLAudioElement, fallback: HTMLAnchorElement) {
     play.textContent = ''
     play.setAttribute('aria-label', audio.paused ? '播放语音' : '暂停语音')
   }
-  audio.addEventListener('play', () => {
-    if (currentVoice !== audio) currentVoice?.pause()
-    currentVoice = audio
-  })
   audio.controls = false
   audio.hidden = true
   for (const ev of ['loadedmetadata', 'durationchange', 'timeupdate', 'play', 'pause', 'ended'])
@@ -483,6 +478,23 @@ function voicePlayer(audio: HTMLAudioElement, fallback: HTMLAnchorElement) {
   player.append(play, seek, elapsed, audio)
   refresh()
   return player
+}
+
+function bindImagePreview(image: HTMLImageElement) {
+  image.loading = 'lazy'
+  image.decoding = 'async'
+  image.referrerPolicy = 'no-referrer'
+  if (image.closest('a')) return
+  image.tabIndex = 0
+  image.setAttribute('role', 'button')
+  image.title = '查看原图'
+  image.onclick = () => { showOriginal(image.src) }
+  image.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      image.click()
+    }
+  }
 }
 
 function renderMessage(bubble: HTMLElement, message: SandboxMessage) {
@@ -530,6 +542,8 @@ function renderMessage(bubble: HTMLElement, message: SandboxMessage) {
           (untyped && (videoName.test(label) || videoName.test(url.pathname)))
         )
           preview = 'video'
+        else if (mime.startsWith('image/') || (untyped && /\.(?:png|jpe?g|webp|gif|avif)$/i.test(label))) preview = 'image'
+        else if (mime.startsWith('audio/') || (untyped && /\.(?:mp3|wav|m4a|ogg|flac|aac)$/i.test(label))) preview = 'voice'
         else {
           bubble.append(link)
           return
@@ -541,11 +555,10 @@ function renderMessage(bubble: HTMLElement, message: SandboxMessage) {
           : document.createElement(preview === 'video' ? 'video' : 'audio')
       if (media instanceof HTMLImageElement) {
         media.alt = label
-        media.loading = 'lazy'
-        media.referrerPolicy = 'no-referrer'
+        bindImagePreview(media)
       } else {
         media.controls = true
-        media.preload = 'metadata'
+        media.preload = 'none'
         media.setAttribute('aria-label', label)
       }
       if (media instanceof HTMLVideoElement) media.playsInline = true
@@ -563,10 +576,7 @@ function renderMessage(bubble: HTMLElement, message: SandboxMessage) {
         link.target = '_blank'
         link.rel = 'noopener noreferrer'
       }
-      for (const img of block.querySelectorAll('img')) {
-        img.loading = 'lazy'
-        img.referrerPolicy = 'no-referrer'
-      }
+      for (const img of block.querySelectorAll('img')) bindImagePreview(img)
       bubble.append(block)
     } else if (tag === 'at') {
       const at = document.createElement('span')
@@ -593,26 +603,22 @@ function append(
   prepend = false,
   target: HTMLElement | DocumentFragment = log,
 ) {
-  const row = document.createElement('div')
-  row.dataset.id = message.id
-  row.dataset.kind = message.kind
-  row.dataset.userId = message.userId
-  row.dataset.direction = message.direction
-  row.hidden = row.dataset.kind !== activeKind
-  row.className =
-    'row ' + (message.direction === 'in' && message.userId === currentActorId() ? 'me' : 'out')
-  const who = document.createElement('span')
-  who.className = 'who'
-  who.textContent = message.userName
-  who.title = message.userId
-  const bubble = document.createElement('div')
-  bubble.className = 'bubble'
-  renderMessage(bubble, message)
   const actions = document.createElement('button')
   actions.type = 'button'
   actions.className = 'quote-action'
   actions.textContent = '⋯'
   actions.setAttribute('aria-label', '消息操作')
+  const row = feedRow<HTMLElement>((tag, attrs, ...children) => {
+    const element = Object.assign(document.createElement(tag), attrs)
+    element.append(...children)
+    return element
+  }, { time: message.at, sender: message.userName, userId: message.userId,
+    outgoing: message.direction === 'in' }, '', actions)
+  row.dataset.id = message.id
+  const bubble = row.querySelector<HTMLElement>('.bubble')!
+  bubble.replaceChildren()
+  renderMessage(bubble, message)
+  match(row)
   const open = (x: number, y: number) => {
     closeMenu()
     const menu = document.createElement('div')
@@ -707,10 +713,6 @@ function append(
     const rect = actions.getBoundingClientRect()
     open(rect.left, rect.bottom)
   }
-  const meta = document.createElement('div')
-  meta.className = 'meta'
-  meta.append(who, actions)
-  row.append(meta, bubble)
   const previous = rows.get(message.id)
   if (previous) previous.replaceWith(row)
   else if (prepend) target.prepend(row)
@@ -719,6 +721,11 @@ function append(
 }
 
 const earlier = document.querySelector<HTMLButtonElement>('#earlier')!
+function trim(row: Element) {
+  rows.delete(row.getAttribute('data-id')!)
+  row.remove()
+}
+latest.onclick = connect
 let snapshotVersion = 0
 earlier.onclick = async () => {
   const before = log.firstElementChild?.getAttribute('data-id')
@@ -735,6 +742,10 @@ earlier.onclick = async () => {
     const height = log.scrollHeight
     for (const message of page.messages.reverse()) if (!rows.has(message.id)) append(message, true)
     log.scrollTop += log.scrollHeight - height
+    while (rows.size > 200) {
+      trim(log.lastElementChild!)
+      latest.hidden = false
+    }
     earlier.hidden = !page.hasEarlier
   } catch {
     status.textContent = '历史消息加载失败，可重新加载'
@@ -746,7 +757,8 @@ earlier.onclick = async () => {
 let stream: EventSource
 function connect() {
   closeMenu()
-  currentVoice?.pause()
+  log.querySelectorAll<HTMLMediaElement>('video,audio').forEach(node => node.pause())
+  latest.hidden = true
   stream?.close()
   snapshotVersion++
   earlier.hidden = true
@@ -762,10 +774,13 @@ function connect() {
     log.replaceChildren()
     rows.clear()
     self = state.self
+    document.querySelector('#bot-name')!.textContent = self.name
+    document.querySelector('#bot-id')!.textContent = 'Sandbox · ' + self.id
 
     const batch = document.createDocumentFragment()
     for (const message of state.messages) append(message, false, batch)
     log.append(batch)
+    previewLast()
     log.scrollTop = log.scrollHeight
   })
   stream.onopen = () => {
@@ -777,14 +792,23 @@ function connect() {
     status.textContent = '连接中断，正在重连'
   }
   stream.onmessage = (event) => {
+    if (!latest.hidden) return
+    const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 60
     append(JSON.parse(event.data))
-    log.scrollTop = log.scrollHeight
+    previewLast()
+    if (rows.size > 200) {
+      trim(log.firstElementChild!)
+      earlier.hidden = false
+    }
+    if (follow) log.scrollTop = log.scrollHeight
   }
   stream.addEventListener('change', (event) => {
     const change: { message: SandboxMessage; deleted: boolean } = JSON.parse(event.data)
-    if (!change.deleted) return append(change.message)
-    rows.get(change.message.id)?.remove()
-    rows.delete(change.message.id)
+    const existing = rows.get(change.message.id)
+    if (!existing) return
+    if (change.deleted) trim(existing)
+    else append(change.message)
+    if (latest.hidden) previewLast()
   })
 }
 async function loadUsers(selected: string | null, openNewPrivate = false) {
@@ -811,6 +835,7 @@ addUser.onclick = async () => {
     const res = await fetch('/_sandbox/users', { method: 'POST' })
     if (!res.ok && res.status !== 409) throw Error()
     const created = res.ok ? await res.json() : null
+    layout.dataset.chat = 'true'
     await loadUsers(created ? created.id : activeUserId, Boolean(created))
     if (created) status.textContent = `已添加成员 ${created.name}（已加入群聊并创建私聊）`
   } catch {
@@ -879,6 +904,7 @@ form.addEventListener('submit', async (event) => {
     cursor = -1
     mention.hidden = true
     if (input.value.trim() === text) input.value = ''
+    if (!latest.hidden) connect()
     status.textContent = '已发送'
   } catch {
     status.textContent = '发送失败，请重试'

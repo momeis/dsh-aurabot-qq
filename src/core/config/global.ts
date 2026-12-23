@@ -15,7 +15,7 @@ export interface GlobalConfig {
 }
 
 export const GLOBAL_CONFIG_DEFAULTS: GlobalConfig = {
-  permissionVersion: 2,
+  permissionVersion: 3,
   permissions: normalizePermissions(),
   delegatedFiles: [],
   commandPrefixes: [null, '/'],

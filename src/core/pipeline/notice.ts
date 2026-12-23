@@ -1,6 +1,6 @@
 import type { BotLike } from '../../types/adapter/bot.ts'
 
-const resourceEvents = new Set([
+export const resourceEvents = new Set([
   'guild-added',
   'guild-updated',
   'guild-removed',

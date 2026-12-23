@@ -101,10 +101,11 @@ test('配置归一化：默认仅管理员，非法值回落 off，群号列表�
   )
 })
 
-test('人格：group-owner 按授权派活，social 仍然明说没有', () => {
+test('人格：授权群默认直接处理，旧策略不改变工具分配，普通群没有本机工具', () => {
   const base = normalize({ owners: [{ platform: 'qq', userId: '10001' }], ownerName: '主人' })
   const groupOwner = rulesText('group-owner', base)
-  assert.match(groupOwner, /只能通过 aura-tool-task 委派/)
+  assert.match(groupOwner, /优先自己使用已授权工具/)
+  assert.match(rulesText('group-owner', { ...base, taskStrategy: 'delegate' }), /优先自己使用已授权工具/)
   assert.match(groupOwner, /按发起人的实际授权/)
   assert.ok(groupOwner.includes('别把命令输出'), 'group-owner 要有群可见的收敛提示')
   assert.ok(!groupOwner.includes('你不能跑命令'), 'group-owner 不能再说自己没有工具')

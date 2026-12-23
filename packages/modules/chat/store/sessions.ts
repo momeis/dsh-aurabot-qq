@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { privacyScope } from '../../../../src/chat/memory-sharing.ts'
 import { combineBatch, type Batch, type RejectionRecord } from '../session/rejection.ts'
 import { sessionKey } from '../context/context.ts'
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
@@ -88,7 +90,7 @@ export function createSessionStore({ getConfig, scope }: CreateSessionStoreOptio
     const existing = lstatSync(path, { throwIfNoEntry: false })
     if (existing && (!existing.isFile() || existing.nlink !== 1))
       throw Error('会话锁文件不是独立文件')
-    const lock = acquireStoreLock(path, 500)
+    const lock = acquireStoreLock(path)
     try {
       const state = readMap(file)
       const migrated =
@@ -142,19 +144,9 @@ export function createSessionStore({ getConfig, scope }: CreateSessionStoreOptio
     return !isBeforeMemoryReset(chatId, uid, at < 1e12 ? at * 1000 : at)
   }
   // 每个 hub 只管理本实例的聊天；写入时重读整个映射，避免覆盖其它机器人的改动。
-  // 首次连接时记录外置旧档案命名空间；换号后仍沿用。新实例由 UUID 隔离。
-  let namespace = ''
   function archiveNamespace(selfId?: string) {
-    if (namespace) return namespace
-    if (!scope?.botId || !selfId) return 'account:' + (selfId || '')
-    const key = JSON.stringify([scope.platform, scope.botId])
-    if (/@[0-9a-f-]{36}$/.test(scope.botId)) return namespace = 'instance:' + key
-    const state = updateMap((current) => {
-      if (current.archiveAccounts?.[key]) return false
-      ;(current.archiveAccounts ??= {})[key] = selfId
-      return true
-    })
-    return namespace = 'account:' + state.archiveAccounts[key]
+    const key = [scope?.platform, scope?.botId, selfId, pnow(), privacyScope(getConfig())]
+    return 'account:' + createHash('sha256').update(JSON.stringify(key)).digest('hex')
   }
   let rejected: Map<string, RejectionRecord> | undefined
   const empty: RejectionRecord = { failures: 0, ids: [], evidence: [] }

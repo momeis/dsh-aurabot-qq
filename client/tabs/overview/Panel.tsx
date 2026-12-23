@@ -96,6 +96,10 @@ function UpdateNotes({ st, toast }) {
   }
   return (
     <Fragment>
+      <div className="ab-version-pair">
+        <div>当前版本<b>v{upd?.current || st.version}</b>{upd?.currentCommit && <code>{upd.currentCommit.slice(0, 8)}</code>}</div>
+        <div>最新版本<b>{upd?.latest ? 'v' + upd.latest : checking || !upd ? '检查中…' : '暂未获取'}</b>{upd?.commit && <code>{upd.commit.slice(0, 8)}</code>}</div>
+      </div>
       {notes ? (
         <div className="ab-note">
           <div className="ab-flex">
@@ -110,31 +114,24 @@ function UpdateNotes({ st, toast }) {
       ) : null}
       {upd ? (
         <div className={showUpdate ? 'ab-note' : 'ab-release-version'}>
-          <b>{'当前 v' + upd.current + (upd.currentCommit ? ' · ' + upd.currentCommit.slice(0, 8) : '')}</b>
-          {source ? ' · 本地源码' : upd.channel && (upd.channel === 'development' ? ' · 开发版通道' : ' · 稳定版通道')}
-          {(!upd.ok || hidden !== updateKey) && upd.message && ' · ' + upd.message}
-          {upd.latest && !upd.commit && !upd.newer && ' · 最新稳定版 v' + upd.latest}
-          <Btn small kind="ghost" disabled={checking || installing || installed} onClick={() => refresh(true)}>
-            {checking ? '检查中…' : '检查更新'}
-          </Btn>
-          {showUpdate ? (
-            <Btn small kind="ghost" disabled={checking || installing} onClick={ignore}>忽略此版本</Btn>
-          ) : null}
-          {showUpdate ? (
-            <div className="ab-small">
-              {upd.count ? '新增 ' + upd.count + ' 次提交 · ' : ''}
-              {source && upd.commit ? 'GitHub v2 · ' + upd.commit.slice(0, 8) : 'v' + upd.latest + (upd.commit ? ' · ' + upd.commit.slice(0, 8) : '')}{' '}
-              {upd.changes?.map((change, i) => <div key={i}>{change}</div>)}
-              <a href={upd.releases} target="_blank" rel="noopener noreferrer">
-                查看变更 ↗
-              </a>
-              {!source && (
-                <Btn small disabled={checking || installing || installed} onClick={install}>
-                  {installing ? '正在安装…' : upd.switchable ? '切换到开发版' : '立即更新'}
-                </Btn>
-              )}
-            </div>
-          ) : null}
+          {showUpdate && <div className="ab-small">
+            {upd.count ? <strong>新增 {upd.count} 次提交</strong> : null}
+            {upd.changes?.map((change, i) => <div key={i}>{change}</div>)}
+            {upd.releases && <a href={upd.releases} target="_blank" rel="noopener noreferrer">查看变更 ↗</a>}
+          </div>}
+          <div className="ab-flex ab-version-actions">
+            <span>{source ? '本地源码' : upd.channel === 'development' ? '开发版通道' : upd.channel === 'stable' ? '稳定版通道' : '更新检查'}
+              {upd.message && ' · ' + upd.message}</span>
+            <Btn small kind="ghost" disabled={checking || installing || installed} onClick={() => refresh(true)}>
+              {checking ? '检查中…' : '检查更新'}
+            </Btn>
+            {showUpdate && <Btn small kind="ghost" disabled={checking || installing} onClick={ignore}>忽略此版本</Btn>}
+            {showUpdate && !source && (
+              <Btn small disabled={checking || installing || installed} onClick={install}>
+                {installing ? '正在安装…' : upd.switchable ? '切换到开发版' : '立即更新'}
+              </Btn>
+            )}
+          </div>
           {source && !upd.ok && upd.releases && (
             <a href={upd.releases} target="_blank" rel="noopener noreferrer">查看变更 ↗</a>
           )}

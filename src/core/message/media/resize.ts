@@ -82,6 +82,7 @@ export function shrinkImage(
           '-loglevel',
           'error',
           '-nostdin',
+          '-protocol_whitelist', 'pipe',
           ...(png ? ['-f', 'gif'] : []),
           '-i',
           'pipe:0',

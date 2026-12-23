@@ -116,7 +116,7 @@ export function assistantReplyText(message, requireMarker = false) {
   const parts = splitReplyMessages(body)
   // 先排除工具调用前夹杂旁白的候选草稿，再处理正式回复。
   const narration = (p) =>
-    !p.framed && !/^(?:<(?:affinity|mood|sticker-note)\b[^>]*\/>\s*)+$/i.test(p.body)
+    !p.framed && !/^(?:<(?:affinity|mood|sticker-note|glimpse)\b[^>]*\/>\s*)+$/i.test(p.body)
   const last = parts.findLastIndex((p) => p.framed)
   if (last < 0) return ''
   if (

@@ -80,10 +80,10 @@ function GroupPermissions({ st, draft, setDraft, toast, reload, go }) {
         title="群消息设置"
         right={
           <Btn small onClick={() => go('group')}>
-            打开群聊设置
+            打开聊天设置
           </Btn>
         }
-        desc="选一个群，设置是否聊天、仅用模块，以及旁听。启用平台白名单时，还需将群加入对应机器人的白名单。"
+        desc="在这里设置响应模式和旁听。主动插话、继续回应和插话概率请在「聊天 → 单个会话」中修改。启用平台白名单时，还需将群加入对应机器人的白名单。"
       >
         <details className="ab-group-permission-block" open>
           <summary>群响应模式与旁听</summary>
@@ -242,17 +242,6 @@ function GroupOverrides({ draft, setDraft }) {
               setDraft(n)
             }
             const o = raw && typeof raw === 'object' ? raw : {}
-            const chance = o.interjectChance ?? draft.group.interjectChance
-            const proactive =
-              (o.proactiveEnabled ?? draft.group.proactiveEnabled) !== false && chance > 0
-            const engagedFlag = o.engagedEnabled ?? draft.group.engagedEnabled
-            const engaged = typeof engagedFlag === 'boolean' ? engagedFlag : chance > 0
-            const change = (key, value) => {
-              const next = { ...o }
-              if (value === '') delete next[key]
-              else next[key] = value === 'on'
-              setDraft(setPath(draft, 'group.overrides', { ...overrides, [gid]: next }))
-            }
             return (
               <div
                 key={gid}
@@ -308,93 +297,15 @@ function GroupOverrides({ draft, setDraft }) {
                     被 @、引用或叫名字时按规则回复，仍受总开关、暂停和次数限制。
                   </p>
                 )}
-                <details key={gid + ':' + mode} open>
-                  <summary style={{ cursor: 'pointer', margin: '12px 0' }}>
-                    {mode === 'chat' ? 'AI 聊天设置' : 'AI 聊天设置（开启 AI 聊天后生效）'}
-                  </summary>
-                  {[
-                    ['proactiveEnabled', '没人叫时主动插话'],
-                    ['engagedEnabled', '聊起来后继续回应'],
-                  ].map(([key, label]) => (
-                    <Row
-                      key={key}
-                      label={label}
-                      hint={
-                        key === 'proactiveEnabled'
-                          ? '没人叫它时，是否偶尔加入话题。'
-                          : '最近 3 分钟聊过，可以继续接话，不必每次 @。'
-                      }
-                    >
-                      <Select
-                        ariaLabel={'群 ' + gid + ' ' + label}
-                        value={typeof o[key] === 'boolean' ? (o[key] ? 'on' : 'off') : ''}
-                        options={[
-                          { value: '', label: '使用群聊通用设置' },
-                          { value: 'on', label: '开' },
-                          { value: 'off', label: '关' },
-                        ]}
-                        onChange={(v) => change(key, v)}
-                      />
-                    </Row>
-                  ))}
-                  <div className="ab-muted ab-small">{`接话规则：主动插话${proactive ? '开' : '关'}（基础 ${pct(chance)}%），继续回应${engaged ? '开' : '关'}。`}</div>
-                  {chance === 0 ? (
-                    <div className="ab-note warn">
-                      概率为 0，不会主动插话；想继续接话，可以单独打开「聊起来后继续回应」。
-                    </div>
-                  ) : null}
-                  <details open>
-                    <summary style={{ cursor: 'pointer', margin: '12px 0' }}>
-                      插话频率与次数
-                    </summary>
-                    <Row label="主动插话概率" hint="留空使用通用概率；0 表示不主动插话。">
-                      <input
-                        className="ab-input sm"
-                        aria-label={'群 ' + gid + ' 插话概率'}
-                        type="number"
-                        min={0}
-                        max={100}
-                        placeholder={String(pct(draft.group.interjectChance))}
-                        value={o.interjectChance == null ? '' : pct(o.interjectChance)}
-                        onChange={(e) => {
-                          const next = { ...o }
-                          if (e.target.value === '') delete next.interjectChance
-                          else
-                            next.interjectChance =
-                              Math.max(0, Math.min(100, Number(e.target.value))) / 100
-                          setDraft(setPath(draft, 'group.overrides', { ...overrides, [gid]: next }))
-                        }}
-                        data-empty={
-                          (o.interjectChance == null ? '' : (pct(o.interjectChance) ?? '')) ===
-                            '' || undefined
-                        }
-                      />
-                      <span className="ab-muted">%</span>
-                    </Row>
-                    <p className="ab-muted ab-small">
-                      继续回应不使用主动插话概率，也不受主动插话间隔和每小时上限影响。
-                    </p>
-                    <p className="ab-muted ab-small">
-                      {(() => {
-                        const q = o.quietHours || draft.group.quietHours
-                        return `不主动说话：${q[0] === q[1] ? '未设置' : q.map((v) => String(v).padStart(2, '0') + ':00').join('–')}；主动插话每小时最多 ${o.maxPerHour ?? draft.group.maxPerHour} 次；最多连续接话 ${o.engagedMax ?? draft.group.engagedMax} 次。`
-                      })()}
-                    </p>
-                    <Btn
-                      small
-                      kind="ghost"
-                      title="清除本群单独设置的接话规则；不改响应模式和旁听。"
-                      disabled={!Object.keys(o).length}
-                      onClick={() => {
-                        const n = { ...overrides }
-                        delete n[gid]
-                        setDraft(setPath(draft, 'group.overrides', n))
-                      }}
-                    >
-                      本群接话改用通用设置
-                    </Btn>
-                  </details>
-                </details>
+                {Object.keys(o).length > 0 && (
+                  <Row label="旧版群聊设置" hint="单个会话的同名设置优先。清除后未单独设置的项目跟随共用配置。">
+                    <Btn small onClick={() => {
+                      const next = { ...overrides }
+                      next[gid] = {}
+                      setDraft(setPath(draft, 'group.overrides', next))
+                    }}>清除旧设置</Btn>
+                  </Row>
+                )}
               </div>
             )
           })

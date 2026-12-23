@@ -134,14 +134,14 @@ test('账号会话和流水仍在老路径，标题使用平台前缀', async ()
   assert.equal(existsSync(xiaoxingDir('sessions.json')), false)
 })
 
-test('切到小星继续同一个会话，流水保留每条消息当时的人格', async () => {
+test('切到小星开启新会话，流水保留每条消息当时的人格', async () => {
   await use('xiaoxing')
   await say(OWNER, '小星在吗')
   const entry = sessionsOf()[`private:${OWNER}#qq/adapter-onebot`]
-  assert.equal(entry.sessionId, rootSession)
+  assert.notEqual(entry.sessionId, rootSession)
   assert.equal(entry.personas.live.id, 'xiaoxing')
   assert.equal(entry.personas.live.name, '小星')
-  assert.match(fake.turns.at(-1).userText, /dafeiyu/)
+  assert.doesNotMatch(fake.turns.at(-1).userText, /你好呀/)
   const rows = rowsOfRoot(dataDir)
   assert.ok(rows.some((r) => r.text === '你好呀' && r.personaId === 'dafeiyu'))
   assert.ok(rows.some((r) => r.text === '小星在吗' && r.personaId === 'xiaoxing'))
@@ -151,7 +151,7 @@ test('切到小星继续同一个会话，流水保留每条消息当时的人�
   assert.equal(existsSync(xiaoxingDir('sessions.json')), false)
 })
 
-test('记忆按机器人（platform + botId）隔离：不同机器人互不可见，同机器人切人格仍保留', async () => {
+test('记忆按机器人（platform + botId）隔离：不同机器人互不可见，同机器人切人格独立保存', async () => {
   const add = await fake.call('/memory/add?platform=qq&botId=adapter-onebot', {
     text: '主人最近在学做草莓蛋糕',
   })
@@ -165,18 +165,20 @@ test('记忆按机器人（platform + botId）隔离：不同机器人互不可�
   )
   await use('dafeiyu')
   assert.ok(
-    (await listOf('adapter-onebot')).some((m) => m.text.includes('草莓蛋糕')),
-    '同一机器人切换人格后记忆仍在',
+    !(await listOf('adapter-onebot')).some((m) => m.text.includes('草莓蛋糕')),
+    '同一机器人不同人格不可读',
   )
   await use('xiaoxing')
   assert.ok((await listOf('adapter-onebot')).some((m) => m.text.includes('草莓蛋糕')))
 })
 
-test('切回大肥鱼继续原来的会话', async () => {
+test('切回大肥鱼不继续小星的会话', async () => {
   await use('dafeiyu')
   await say(OWNER, '回来啦')
-  assert.equal(sessionsOf()[`private:${OWNER}#qq/adapter-onebot`].sessionId, rootSession)
-  assert.match(fake.turns.at(-1).userText, /小星/)
+  const next = sessionsOf()[`private:${OWNER}#qq/adapter-onebot`].sessionId
+  assert.notEqual(next, rootSession)
+  rootSession = next
+  assert.doesNotMatch(fake.turns.at(-1).userText, /小星在吗/)
 })
 
 test('她正在回复时拒绝切换人格', async () => {
@@ -250,8 +252,10 @@ test('人设图与外貌按会话人格读取，提示词遵循异步上下文�
   assert.equal(personas.look(rootSession).appearance, '蓝色短发')
   assert.deepEqual(personas.look(rootSession).image, png)
   await say(OWNER, '看看人设')
-  assert.equal(personas.look(rootSession).appearance, '银色长发')
-  assert.deepEqual(personas.look(rootSession).image, other)
+  const star = sessionsOf()[`private:${OWNER}#qq/adapter-onebot`].sessionId
+  assert.notEqual(star, rootSession)
+  assert.equal(personas.look(star).appearance, '银色长发')
+  assert.deepEqual(personas.look(star).image, other)
   assert.equal(personas.look().appearance, '银色长发')
   personaScope.run('dafeiyu', () => {
     assert.equal(personas.look().appearance, '蓝色短发')

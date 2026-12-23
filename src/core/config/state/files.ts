@@ -141,9 +141,20 @@ function transaction<T>(
   const root = storageRoot()
   const dir = child(root, 'config')
   const index = join(child(root, 'mappings'), 'plugin-instances.json')
+  function instanceFile(parent: string, uuid: string) {
+    if (!UUID.test(uuid)) throw Error('插件实例映射无效')
+    const path = join(child(parent, uuid), 'config.json')
+    const legacy = join(parent, uuid + '.json')
+    if (existsSync(legacy)) {
+      regularFile(legacy)
+      if (existsSync(path)) throw Error('插件存在两份实例配置：' + uuid)
+      renameSync(legacy, path)
+    }
+    return path
+  }
   const file = ({ id, uuid }: Entry) => {
     const [scope, name] = pluginPackage(id).split('/')
-    return join(child(child(dir, scope), name), uuid + '.json')
+    return instanceFile(child(child(dir, scope), name), uuid)
   }
   const legacyFile = (name: string) => {
     if (name !== 'global' && !/^plugin-[\w.%@-]+$/.test(name)) throw Error('无效的配置文件名')
@@ -184,26 +195,27 @@ function transaction<T>(
       for (const scope of readdirSync(dir).filter((n) => /^@[a-z0-9._-]+$/i.test(n))) {
         for (const name of readdirSync(child(dir, scope))) {
           const parent = child(child(dir, scope), name)
-          const files = readdirSync(parent).filter(
-            (f) => UUID.test(f.slice(0, -5)) && f.endsWith('.json'),
-          )
+          const files = readdirSync(parent).flatMap(f => {
+            if (UUID.test(f)) return existsSync(join(child(parent, f), 'config.json')) ? [f] : []
+            return f.endsWith('.json') && UUID.test(f.slice(0, -5)) ? [f.slice(0, -5)] : []
+          })
           const used = new Set<string>()
           for (const filename of files) {
-            const main = parse(join(parent, filename))
+            const main = parse(instanceFile(parent, filename))
             if (
               typeof main?.id !== 'string' ||
               !Object.hasOwn(main, 'sections') ||
               pluginPackage(main.id) !== scope + '/' + name
             )
               continue
-            recovered.push({ id: main.id, instance: '', uuid: filename.slice(0, -5) })
+            recovered.push({ id: main.id, instance: '', uuid: filename })
             used.add(filename)
             for (const { uuid } of main.instanceFiles || []) {
               if (!uuid) continue
               if (!UUID.test(uuid)) throw Error('插件实例映射无效')
-              const item = parse(join(parent, uuid + '.json'))
+              const item = parse(instanceFile(parent, uuid))
               recovered.push({ id: main.id, instance: item.id ?? item.name, uuid })
-              used.add(uuid + '.json')
+              used.add(uuid)
             }
           }
           if (files.some((f) => !used.has(f))) throw Error('插件配置缺少主实例记录：' + parent)

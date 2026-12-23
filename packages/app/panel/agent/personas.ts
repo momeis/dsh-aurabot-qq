@@ -365,17 +365,23 @@ export function registerPersonaRoutes({
   })
   route('/persona/delete', async (req, res) => {
     if (!personaPost(req, res)) return
-    const { id } = await readBody(req)
+    const { id, successor } = await readBody(req)
     if (typeof id !== 'string' || !id || safeId(id) !== id || !readPersona(id))
       return { ok: false, message: '没有这个人格' }
-    if (id === safeId(getConfig().persona.current))
-      return { ok: false, message: '正在用的人格不能删' }
+    const others = listPersonas().filter(p => p.id !== id)
+    if (!others.length) return { ok: false, message: '至少保留一个人格' }
     if (getConfig().persona.bindings?.some((row) => row.persona === id) ||
         getConfig().runtimeProfiles?.some((row) => row.persona === id))
-      return { ok: false, message: '先在人格页的「配置单个会话的人格卡」中解除这张卡的绑定' }
+      return { ok: false, message: '请先在人格或人格分配中解除这张卡的绑定' }
 
+    const cfg = getConfig()
+    if (id === safeId(cfg.persona.current)) {
+      if (!others.some(p => p.id === successor)) return { ok: false, message: '请先选择其他默认人格' }
+      if (hub.busy()) return { ok: false, message: '请等当前回复结束再切换人格' }
+      setConfig({ ...cfg, persona: { ...cfg.persona, current: successor } })
+    }
     deletePersona(id)
-    return { ok: true, list: listPersonas() }
+    return { ok: true, list: listPersonas(), current: getConfig().persona.current }
   })
   route('/persona/use', async (req) => {
     const b = await readBody(req)

@@ -6,3 +6,20 @@
   overflow-y: auto;
   padding: 24px;
 }
+
+.ab-root .ab-plan-rows > .ab-li {
+  display: grid;
+  grid-template-columns: 32% minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--ab-line);
+}
+.ab-root .ab-plan-rows > .ab-li > :is(.meta, .body) {
+  min-width: 0;
+  width: auto;
+  padding: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ab-root .ab-plan-rows > .ab-li > .meta { border-right: 1px solid var(--ab-line); }

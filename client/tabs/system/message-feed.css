@@ -1,0 +1,158 @@
+.ab-feed {
+  --feed-soft: color-mix(in srgb, var(--acc) 4%, var(--surface));
+  --feed-active: color-mix(in srgb, var(--acc) 12%, var(--surface));
+  font-size: 14px;
+  line-height: 1.5;
+}
+.ab-feed [role=alert] { color: var(--err); padding-bottom: 10px }
+.ab-feed .friend-view {
+  display: grid;
+  grid-template-columns: clamp(244px, 30%, 330px) minmax(0, 1fr);
+  height: clamp(420px, calc(100dvh - 210px), 1080px);
+  overflow: hidden;
+  border: 1px solid var(--t-line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.ab-feed :is(.friend-list, .chat-pan) { min-width: 0; min-height: 0; display: flex; flex-direction: column }
+.ab-feed .friend-list { border-right: 1px solid var(--t-line) }
+.ab-feed :is(header, footer) { display: flex; align-items: center; gap: 10px; padding-inline: 16px }
+.ab-feed header { min-height: 64px; font-size: 16px }
+.ab-feed .friend-list header { justify-content: space-between; min-height: 54px }
+.ab-feed footer { min-height: 44px; border-top: 1px solid var(--t-line); justify-content: center }
+.ab-feed :is(small, time, footer, .feed-sender) { font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums }
+.ab-feed button { font: inherit; color: inherit; background: none; cursor: pointer; padding: 0; border: 0 }
+.ab-feed button:disabled { opacity: .4; cursor: default }
+.ab-feed button:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px }
+.ab-feed input[type=search] {
+  width: calc(100% - 24px);
+  margin: 0 12px 12px;
+  border: 1px solid var(--t-line);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: var(--feed-soft);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+.ab-feed .robot-accordion-list, .ab-feed .feed-history {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.ab-feed .robot-accordion { border-bottom: 1px solid var(--t-line) }
+.ab-feed .robot-accordion-header, .ab-feed .friend-body {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  text-align: left;
+}
+.ab-feed .robot-accordion-header:hover, .ab-feed .friend-body:hover { background: var(--feed-soft) }
+.ab-feed .expanded > .robot-accordion-header { background: color-mix(in srgb, var(--acc) 8%, var(--surface)) }
+.ab-feed .robot-accordion-header strong { font-size: 13px }
+.ab-feed .robot-accordion-header small { font-size: 11px }
+.ab-feed .feed-chevron {
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  opacity: .7;
+}
+.ab-feed .expanded .feed-chevron { transform: rotate(225deg) }
+.ab-feed .robot-accordion-content { padding: 2px 0 6px }
+.ab-feed .friend-body { padding-left: 20px; gap: 10px }
+.ab-feed .friend-body.active { background: var(--feed-active); box-shadow: inset 3px 0 var(--acc) }
+.ab-feed .feed-meta { display: grid; align-self: stretch; justify-items: end; align-items: center }
+.ab-feed i[aria-label] { width: 7px; height: 7px; border-radius: 50%; background: var(--acc) }
+.ab-feed .feed-avatar {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--acc-fill);
+  color: var(--acc-ink);
+  font-size: 15px;
+}
+.ab-feed .robot-accordion-header .feed-avatar { width: 32px; height: 32px }
+.ab-feed .feed-avatar img { opacity: 0; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover }
+.ab-feed .feed-title { flex: 1; min-width: 0; display: grid; gap: 2px }
+.ab-feed .feed-title > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ab-feed strong { font-weight: 600 }
+.ab-feed .feed-empty { display: grid; place-items: center; padding: 24px; color: var(--sub) }
+.ab-feed .chat-pan header { border-bottom: 1px solid var(--t-line) }
+.ab-feed .feed-toggle { padding: 6px 10px; font-size: 13px; border: 1px solid var(--t-line); border-radius: 8px }
+.ab-feed .feed-toggle:hover { background: var(--feed-soft) }
+.ab-feed .feed-history { background: var(--feed-soft); padding: 20px }
+.ab-feed .message { display: flex; align-items: flex-start; gap: 10px; overflow-wrap: anywhere }
+.ab-feed .message + .message { margin-top: 18px }
+.ab-feed .message > div { max-width: min(82%, 660px) }
+.ab-feed .feed-sender { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 4px }
+.ab-feed .feed-bubble {
+  width: fit-content;
+  padding: 9px 13px;
+  border-radius: 4px 14px 14px;
+  background: var(--surface);
+  border: 1px solid var(--t-line);
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.ab-feed .message.me { flex-direction: row-reverse }
+.ab-feed .me .feed-sender { justify-content: flex-end }
+.ab-feed .me .feed-bubble { background: var(--feed-active); margin-left: auto; border-radius: 14px 4px 14px 14px }
+.ab-feed .chat-pan footer span:first-child { margin-right: auto }
+.ab-feed .chat-pan footer button:not(:disabled) { color: var(--acc-ink) }
+.ab-feed .feed-asset {
+  width: min(310px, 49vw);
+  display: grid;
+  overflow: hidden;
+  border-radius: 8px;
+  place-items: center;
+}
+.ab-feed .feed-asset + .feed-asset { margin-top: 6px }
+.ab-feed .feed-audio { height: 54px }
+.ab-feed .feed-video { aspect-ratio: 16/9; background: #101010 }
+.ab-feed .feed-image {
+  display: grid;
+  place-items: center;
+  width: min(240px, 46vw);
+  height: clamp(94px, 28vw, 166px);
+  background: var(--feed-soft);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.ab-feed .feed-image button, .ab-feed .feed-image img {
+  width: 100%; height: 100%; min-height: 0; display: block; object-fit: contain; cursor: zoom-in;
+}
+.ab-feed .feed-asset :is(audio,video) { display: block; width: 100%; max-width: 100%; min-width: 0 }
+.ab-feed .feed-asset video { height: 100%; min-height: 0 }
+.ab-feed .feed-bubble .feed-retry { cursor: pointer; color: var(--sub); padding: 8px; font-size: 13px }
+.ab-feed .feed-bubble .feed-video .feed-retry { color: #fff }
+.ab-original {
+  padding: 0; border: 0; background: transparent; color: white; overflow: auto;
+  max-width: 96vw; max-height: 95dvh; overscroll-behavior: contain;
+}
+.ab-original::backdrop { background: rgb(0 0 0 / .82) }
+.ab-original img { display: block; max-width: 95vw; max-height: 92dvh; cursor: zoom-in }
+.ab-original img.actual-size { max-width: none; max-height: none; cursor: zoom-out }
+.ab-original button {
+  position: fixed; top: 15px; right: 16px; width: 40px; height: 40px;
+  border-radius: 50%; padding: 0; border: 1px solid #fff5; background: #161616c9;
+  color: white; cursor: pointer; font: 26px/1 sans-serif;
+}
+.ab-feed .feed-back { display: none; font-size: 28px; width: 30px }
+.ab-feed[data-compact=true] .friend-view { grid-template-columns: minmax(0, 1fr) }
+.ab-feed[data-compact=true] .friend-list { border-right: 0 }
+.ab-feed[data-compact=true] .friend-view[data-chat=true] .friend-list,
+.ab-feed[data-compact=true] .friend-view[data-chat=false] > :not(.friend-list) { display: none }
+.ab-feed[data-compact=true] .feed-back { display: block }
+.ab-feed[data-compact=true] :is(header, footer, .feed-history) { padding-inline: 10px; gap: 6px }

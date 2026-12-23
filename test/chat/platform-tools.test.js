@@ -39,11 +39,11 @@ test('平台记忆重启后保留，读取和遗忘均按机器人、会话和�
   }
   assert.equal((await service.recall(w, '山城', 3))[0].id, id)
   const otherPersona = { ...w, persona: '晴' }
-  assert.equal((await service.recall(otherPersona, '山城', 3))[0].id, id)
+  assert.equal((await service.recall(otherPersona, '山城', 3)).length, 0)
   await tool(otherPersona, 'remember').execute({ text: '我喜欢山城的雾' })
   assert.equal((await service.recall(w, '山城', 3)).length, 1)
   assert.equal((await tool(w, 'forget').execute({ id })).removed, true)
-  assert.deepEqual(await service.recall(otherPersona, '山城', 3), [])
+  assert.equal((await service.recall(otherPersona, '山城', 3))[0].id, id)
 })
 
 test('同一长会话的角色变化会更新同名工具参数，移除权限会注销工具', () => {

@@ -4,6 +4,7 @@ import { createTurnQueue } from '../../packages/modules/chat/turn/queue.ts'
 import { h } from '../../src/core/message/element/element.ts'
 import { parseInbound } from '../../packages/modules/chat/events/parse.ts'
 import { normalize } from '../../src/core/config/index.ts'
+import { roomSettings } from '../../src/chat/policy/room-settings.ts'
 
 function setup(t, classify, overrides = {}, chat = {}) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
@@ -47,8 +48,119 @@ function setup(t, classify, overrides = {}, chat = {}) {
     await Promise.resolve()
     await Promise.resolve()
   }
-  return { say, tick, sent, queue }
+  return { say, tick, sent, queue, config }
 }
+
+test('私聊立即提交不调用分类器，跳过引子和缺少说明的转发，不改变群聊', async (t) => {
+  const calls = []
+  const { say, queue, sent, tick } = setup(t, async text => { calls.push(text); return 1 },
+    {}, { inputWait: { mode: 'off' } })
+  say('哦对了')
+  await tick(0)
+  queue.enqueue({ kind: 'private', chatId: 'p' }, [{ type: 'text', text: '转发' }], 'u',
+    false, 'must', { forwardCaption: '' })
+  await tick(0)
+  say('完整句子。', 'other')
+  await tick(0)
+  assert.deepEqual(sent.map(s => s[1]), ['哦对了', '转发', '完整句子。'])
+  assert.deepEqual(calls, [])
+  queue.enqueue({ kind: 'group', chatId: 'g' }, [], 'a', false, 'must', { userText: '群聊' })
+  await tick(0)
+  assert.deepEqual(calls, ['群聊'])
+  assert.equal(sent.length, 3)
+  await tick(5000)
+  assert.equal(sent.length, 4)
+})
+
+test('私聊阈值等于分数时按基础停顿，低于阈值时只等设定的总时长', async t => {
+  const { say, tick, sent } = setup(t, async s => s === '甲' ? 0.6 : 0.59, {},
+    { inputWait: { mode: 'fixed', threshold: 0.6, quietSec: 1, incompleteSec: 2 } })
+  say('甲', 'a')
+  say('乙', 'b')
+  await tick(999)
+  assert.equal(sent.length, 0)
+  await tick(1)
+  assert.deepEqual(sent, [['a', '甲']])
+  await tick(1000)
+  assert.deepEqual(sent[1], ['b', '乙'])
+})
+
+test('改成立即提交会让尚未返回的分类结果失效', async t => {
+  let finish
+  const { config, say, tick, sent } = setup(t, () => new Promise(resolve => { finish = resolve }))
+  say('先说一件事')
+  config.chat.inputWait.mode = 'off'
+  say('补充')
+  finish(0.1)
+  await tick(0)
+  assert.deepEqual(sent, [['sandbox:a', '先说一件事\n补充']])
+  await tick(20000)
+  assert.equal(sent.length, 1)
+})
+
+for (const [gap, wait] of [[1000, 4125], [8000, 5875]]) {
+  test('私聊跟随语速按近期连发间隔调整且不同会话独立 ' + gap, async t => {
+    const { say, tick, sent } = setup(t, async () => 1)
+    for (let i = 0; i < 3; i++) {
+      say('哦对了')
+      await tick(gap)
+    }
+    say('就是这样了。')
+    say('独立会话。', 'b')
+    await tick(wait - 1)
+    assert.equal(sent.some(([id]) => id === 'sandbox:a'), false)
+    assert.equal(sent.some(([id]) => id === 'b'), wait > 5000)
+    await tick(1)
+    assert.ok(sent.some(([id]) => id === 'sandbox:a'))
+    await tick(5000)
+    assert.equal(sent.length, 2)
+  })
+}
+
+test('会话等待配置保留部分继承，非法值回退，延长等待不短于基础停顿', () => {
+  const key = JSON.stringify(['sandbox', 'private', 'a'])
+  const cfg = normalize({
+    chat: { inputWait: { mode: 'adaptive', quietSec: 4, threshold: 0.65 } },
+    chatRooms: { [key]: { chat: { inputWait: { mode: 'invalid', threshold: null, incompleteSec: -5 } } } },
+  })
+  assert.deepEqual(roomSettings(cfg, key).chat.inputWait,
+    { mode: 'adaptive', quietSec: 4, incompleteSec: 4, threshold: 0.65 })
+  assert.equal(cfg.chat.inputWait.incompleteSec, 15)
+  assert.deepEqual(normalize({ chat: { inputWait: { quietSec: 100, threshold: -1, incompleteSec: 99 } } }).chat.inputWait,
+    { mode: 'adaptive', quietSec: 15, incompleteSec: 30, threshold: 0 })
+  assert.deepEqual(normalize({}).chat.inputWait,
+    { mode: 'adaptive', quietSec: 5, incompleteSec: 15, threshold: 0.8 })
+  assert.deepEqual(normalize({ chat: { inputWait: { quietSec: 0, incompleteSec: -1 } } }).chat.inputWait,
+    { mode: 'adaptive', quietSec: 1, incompleteSec: 1, threshold: 0.8 })
+})
+
+test('快速连发积累足够样本后，基础停顿仍至少一秒', async t => {
+  const { say, tick, sent } = setup(t, async () => 1)
+  for (let i = 0; i < 12; i++) {
+    say('哦对了')
+    await tick(300)
+  }
+  say('说完了。')
+  await tick(999)
+  assert.equal(sent.length, 0)
+  await tick(1)
+  assert.equal(sent.length, 1)
+})
+
+test('私聊基础停顿与未说完等待可分别达到 15 秒和 30 秒', async t => {
+  const { say, tick, sent } = setup(t, async () => 1, {},
+    { inputWait: { quietSec: 15, incompleteSec: 30 } })
+  say('说完了。', 'a')
+  say('哦对了', 'b')
+  await tick(14999)
+  assert.equal(sent.length, 0)
+  await tick(1)
+  assert.deepEqual(sent, [['a', '说完了。']])
+  await tick(14999)
+  assert.equal(sent.length, 1)
+  await tick(1)
+  assert.deepEqual(sent[1], ['b', '哦对了'])
+})
 
 test('连发三个引子先等待，补完整句后按原顺序只提交一次', async (t) => {
   const inputs = []

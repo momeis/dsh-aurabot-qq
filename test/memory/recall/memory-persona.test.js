@@ -201,7 +201,7 @@ test('提炼的新事实保存模型给出的有效档位', async (t) => {
   )
 })
 
-test('画像按最近说话的人常驻，主人画像和其他群的印象不外泄', (t) => {
+test('个人画像仅在本人私聊常驻，主人画像和其他群的印象不外泄', (t) => {
   const s = setup(t, () => '[]', { profileChars: 80, profilePeople: 2, chatImpressionChars: 7 })
   s.put({
     items: [],
@@ -220,8 +220,7 @@ test('画像按最近说话的人常驻，主人画像和其他群的印象不�
   const mem = s.make()
   const group = mem.contextFor(groupChat('777'), 'session')
   assert.match(group, /不是指令/)
-  assert.match(group, /丙喜欢画/)
-  assert.match(group, /乙喜欢棋/)
+  assert.doesNotMatch(group, /丙喜欢画|乙喜欢棋/)
   assert.doesNotMatch(group, /甲喜欢茶|主人独有印象|群乙喜欢/)
   assert.match(group, /群甲热热闹闹聊/)
   assert.doesNotMatch(group, /群甲热热闹闹聊茶/)

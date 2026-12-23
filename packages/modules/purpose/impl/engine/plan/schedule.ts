@@ -336,14 +336,6 @@ function tomorrowContactTime(now, config, random) {
   )
 }
 
-export function socialSkipReason(state, now, random, greeting = true) {
-  if (greeting && state.lastInboundAt && localDateKey(state.lastInboundAt) === localDateKey(now))
-    return 'already-chatted'
-  if (state.lastSentAt && state.lastInboundAt < state.lastSentAt) return 'awaiting-reply'
-  if (!state.socialDay) state.socialDay = random() < 0.25 ? 'rest' : 'open'
-  return state.socialDay === 'rest' ? 'rest-day' : ''
-}
-
 export function ensurePurposeSchedule(
   state,
   {
@@ -498,14 +490,8 @@ export function evaluatePurposeTick({
   }
   if (config.dailyMax > 0 && state.countToday >= config.dailyMax)
     return waitUntil(tomorrowContactTime(now, config, random), 'daily-max')
-  const socialReason = socialSkipReason(state, now, env.socialRandom ?? random)
-  if (socialReason) return waitUntil(tomorrowContactTime(now, config, random), socialReason)
+  if (!state.socialDay) state.socialDay = (env.socialRandom ?? random)() < 0.25 ? 'rest' : 'open'
   if (env.busy === true) return waitUntil(now + 5 * MINUTE, 'busy')
-  const idle = Number(env.ownerIdleMs)
-  if (Number.isFinite(idle) && idle >= 0 && idle < config.idleThresholdMs) {
-    const remain = Math.max(MINUTE, config.idleThresholdMs - idle)
-    return waitUntil(now + Math.min(30 * MINUTE, remain), 'owner-active')
-  }
   if (env.friendOk === false) return waitUntil(now + 6 * HOUR, 'not-friend')
   if (env.budgetBlocked === true) return waitUntil(now + 30 * MINUTE, 'budget')
   return { action: 'run', reason: 'due', nextFireAt: now }

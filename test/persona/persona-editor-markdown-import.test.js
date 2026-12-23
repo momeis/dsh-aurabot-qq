@@ -334,7 +334,7 @@ test('人格编辑器：唤醒词与草稿恢复、导入完整/无头/冲突/�
       },
       draft: { persona: { current: 'dafeiyu' } },
       setDraft() {},
-      refreshConfig() {},
+      reloadAccounts() {},
     },
     (call) => {
       if (call.path.startsWith('/persona/get?id=')) {
@@ -466,7 +466,7 @@ test('人格编辑器：唤醒词与草稿恢复、导入完整/无头/冲突/�
   assert.equal(personas['dafeiyu-import'].name, '导入版大肥鱼')
 
   tree = ui.render()
-  const remove = findAll(tree, (n) => n.type === 'button' && text(n) === '删除')[0]
+  const remove = findAll(tree, (n) => n.type === 'button' && text(n) === '删除人格')[0]
   assert.ok(remove)
   await remove.props.onClick()
   assert.equal(confirms, 1)

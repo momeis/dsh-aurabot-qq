@@ -35,7 +35,7 @@ export function loopbackEntry(host: string, port: number, protocol: string) {
       res.end()
       return
     }
-    let location = target.origin + '/aurabot/login'
+    let location = target.origin + '/?aurabotTab=overview'
 
     if (url.pathname === '/' && url.searchParams.has('token'))
       location = target.origin + '/' + url.search

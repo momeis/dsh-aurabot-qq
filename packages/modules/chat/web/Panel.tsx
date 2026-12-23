@@ -6,6 +6,7 @@ import {
   roomSettings,
   roomSettingsDiff,
 } from '../../../../src/chat/policy/room-settings.ts'
+import { useConversations } from '../../../../client/core/ui/use-conversations.ts'
 import { setPath } from '../../../../client/core/ui/format.ts'
 import { Btn, Card, Row, Seg, Select, useField } from '../../../../client/core/ui/ui.ts'
 
@@ -20,32 +21,34 @@ function Group({ draft, setDraft, st }) {
   const [platform, setPlatform] = useState('sandbox')
   const [channel, setChannel] = useState('')
   const [editing, setEditing] = useState('')
-  const prefix = /^(group|private|channel):(.*)$/.exec(channel.trim())
-  const kind =
-    prefix?.[1] === 'private' ? 'private' : prefix?.[1] === 'channel' ? 'channel' : 'group'
-  const channelId = prefix ? prefix[2].trim() : channel.trim()
-  const key =
-    platform.trim() && channelId
-      ? chatSettingsKey({
-          platform: platform.trim(),
-          type: kind,
-          id: channelId,
-        })
-      : ''
+  const directory = useConversations(section === 'single' ? platform : '')
+  const options = directory.rows.map(row => ({
+    value: chatSettingsKey({ platform, type: row.kind, id: row.id }),
+    label: row.name || row.id,
+    desc: (row.kind === 'private' ? '私聊' : row.kind === 'channel' ? '频道' : '群聊') + ' · ' + row.id,
+  }))
+  const key = options.some(o => o.value === channel) ? channel : ''
   const profiles = draft.chatRooms || {}
-  const label = (key) => JSON.parse(key).join(' / ')
+  const label = (key) => {
+    const option = options.find(o => o.value === key)
+    return option ? platform + ' / ' + option.label + ' · ' + option.desc : JSON.parse(key).join(' / ')
+  }
   const update = (next) =>
     setDraft({
       ...draft,
       chatRooms: { ...profiles, [editing]: roomSettingsDiff(draft, next) },
     })
-  const remove = () => {
+  const remove = (key: string) => {
     const remaining = { ...profiles }
-    delete remaining[editing]
+    delete remaining[key]
     setDraft({ ...draft, chatRooms: remaining })
     setEditing('')
   }
-  if (editing)
+  if (editing) {
+    const [, kind, id] = JSON.parse(editing)
+    const group = draft.group
+    const mode = group.disabledGroups?.includes(id) ? '不响应'
+      : group.moduleOnlyGroups?.includes(id) ? '仅模块' : '允许 AI 聊天'
     return (
       <div className="ab-grid ab-chat-settings">
         <style>{styles}</style>
@@ -55,13 +58,22 @@ function Group({ draft, setDraft, st }) {
           </Btn>
           <strong>{label(editing)}</strong>
           <div className="ab-spacer" />
-          <Btn small disabled={!profiles[editing]} onClick={remove}>
-            恢复共用配置
+          <Btn small disabled={!profiles[editing]} kind="danger" onClick={() => remove(editing)}>
+            删除独立配置
           </Btn>
         </div>
+        {kind !== 'private' && (
+          <div className="ab-note">
+            群响应模式：{mode}。{mode !== '允许 AI 聊天' && '本页的 AI 设置暂不生效。'}
+            平台准入和群响应模式请在「会话限制」中调整。
+            {Object.keys(group.overrides?.[id] || {}).length > 0 &&
+              '此群另有旧版设置，删除独立配置后旧值仍生效，可在「会话限制 → 群聊」清除。'}
+          </div>
+        )}
         <ChatSettingsForm perRoom draft={roomSettings(draft, editing)} setDraft={update} />
       </div>
     )
+  }
   return (
     <div className="ab-grid ab-chat-settings">
       <style>{styles}</style>
@@ -78,7 +90,7 @@ function Group({ draft, setDraft, st }) {
       ) : (
         <Card
           title="单独配置会话"
-          desc="选择平台并填写群号或频道 ID。可用 group:、channel: 或 private: 指定类型。未改动的配置跟随共用设置。"
+          desc="选择平台和群聊、频道或私聊。未改动的配置跟随共用设置。"
         >
           <form
             className="ab-binding-form"
@@ -91,35 +103,28 @@ function Group({ draft, setDraft, st }) {
               setChannel('')
             }}
           >
-            <label>
+            <div className="ab-conversation-field">
               平台
-              <Select
-                ariaLabel="平台"
-                value={platform}
-                options={platforms.map((id) => ({
-                  value: id,
-                  label: id === 'sandbox' ? '沙盒' : id,
-                }))}
-                onChange={setPlatform}
-              />
-            </label>
-            <label>
-              会话 ID
-              <input
-                className="ab-input"
-                required
-                value={channel}
-                data-empty={!channel || undefined}
-                placeholder="channel:general"
-                onChange={(e) => setChannel(e.target.value)}
-              />
-            </label>
+              <Select ariaLabel="平台" value={platform}
+                options={platforms.map(id => ({ value: id, label: id === 'sandbox' ? '沙盒' : id }))}
+                onChange={id => { setPlatform(id); setChannel('') }} />
+            </div>
+            <div className="ab-conversation-field">
+              会话
+              <Select ariaLabel="选择会话" value={key} options={options} onChange={setChannel}
+                width="100%" disabled={!options.length}
+                placeholder={directory.loading ? '正在读取…' : options.length ? '选择群聊、频道或私聊' : '暂无可用会话'} />
+            </div>
+            <Btn small disabled={directory.loading} onClick={directory.refresh}>刷新</Btn>
             <button type="submit" className="ab-btn primary" disabled={!key}>
               {key && Object.hasOwn(profiles, key) ? '编辑会话' : '添加会话'}
             </button>
           </form>
+          {directory.message && <small role="alert">{directory.message}</small>}
+          {Object.keys(profiles).length > 0 && <p className="ab-muted ab-small">删除后请保存设置。该会话将恢复共用设置，聊天记录会保留。</p>}
           {Object.keys(profiles).map((key) => (
             <Row key={key} label={label(key)}>
+              <Btn small kind="danger" onClick={() => remove(key)}>删除</Btn>
               <Btn small onClick={() => setEditing(key)}>
                 配置
               </Btn>
@@ -147,7 +152,7 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
   return (
     <div className="ab-grid">
       <Card
-        title="群聊通用设置"
+        title={perRoom ? '本会话的接话设置' : '群聊通用设置'}
         desc="允许 AI 聊天的群默认按这些规则接话；单个群另有设置的项目优先。"
       >
         <div className="ab-grp-row">
@@ -257,10 +262,28 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
       </Card>
       <Card
         title="一条消息怎么变成回复"
-        desc="群聊按参与者的连发节奏合并，其他话题不延长本轮等待。私聊仍按输入完整度等待。"
+        desc="群聊优先参考发言人的连发节奏，样本不足时参考本群。以下私聊设置不影响群聊。"
       >
         <div className="ab-grp-row">
-          <Row label="整轮最长等待" hint="从本轮第一条消息开始计时，连续补充也不会超过这个上限。">
+          <Row label="私聊回复前等待" hint="默认跟随语速，从基础停顿开始，按对方近期连发间隔逐渐调整。选择立即提交会跳过等待和完整度判断。">
+            {f.select('chat.inputWait.mode', [
+              { value: 'adaptive', label: '跟随语速' },
+              { value: 'fixed', label: '固定等待' },
+              { value: 'off', label: '立即提交' },
+            ])}
+          </Row>
+          {draft.chat?.inputWait?.mode !== 'off' && <>
+            <Row label="基础停顿" hint="默认 5 秒。跟随语速时在 1～15 秒内调整。">
+              {f.range('chat.inputWait.quietSec', 1, 15, 0.5, (v) => v + ' 秒')}
+            </Row>
+            <Row label="话没说完时等待" hint="从最后一条消息算起，不与基础停顿叠加。低于基础停顿时按基础停顿计算。">
+              {f.range('chat.inputWait.incompleteSec', 1, 30, 0.5, (v) => v + ' 秒')}
+            </Row>
+            <Row label="完整度阈值" hint="低于此分数时多等一会儿。引子、连续短句和缺少说明的转发也会多等。">
+              {f.num('chat.inputWait.threshold', { min: 0, max: 1, step: 0.05 })}
+            </Row>
+          </>}
+          <Row label="整轮合并最长等待" hint="群聊和私聊共用的上限。从本轮第一条消息开始计时，连续补充也不会超过这个上限。">
             {f.range('chat.maxInputWaitSec', 30, 90, 1, (v) => v + ' 秒')}
           </Row>
           <Row

@@ -1,3 +1,5 @@
+import type { AdapterMessageContext, SatoriMessageInput } from './satori.ts'
+export type { AdapterMessageContext, SatoriMessageInput } from './satori.ts'
 import type { AdapterBot } from './protocol.ts'
 import type { Element } from '../core/element.ts'
 import type { TargetType } from '../core/target.ts'
@@ -32,6 +34,7 @@ export interface AdapterRuntime {
   platform: string
   log: (message: string) => void
 
+  emitSatori?(event: SatoriMessageInput, context?: AdapterMessageContext): void
   emitMessage(message: InboundMessage): void
   statusChanged?(reason?: string): void
 

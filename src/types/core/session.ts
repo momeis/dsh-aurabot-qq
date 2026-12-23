@@ -23,10 +23,13 @@ export interface MessageEvent {
   user: import('../adapter/bot.ts').User
   channel: { id: string; type: 0 | 1; name?: string }
   guild?: { id: string; name?: string }
-  message: { id?: string; content: string; elements: Element[]; quote?: MessageQuote }
+  member?: import('../adapter/satori.ts').SatoriMessageInput['member']
+  message: { id?: string; created_at?: number; content: string; elements: Element[]; quote?: MessageQuote }
 }
 
 export interface SessionInit {
+  event?: MessageEvent
+  memberName?: string
   eventId?: string
   channelName?: string
   guildName?: string

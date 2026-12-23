@@ -11,6 +11,7 @@ import {
   policyFor,
 } from '../../../../src/chat/policy/rules/group.ts'
 import { isOwner } from '../../../../src/chat/policy/rules/access.ts'
+import { defaultInputWait } from '../../../../src/chat/policy/room-settings.ts'
 
 type PrivateMessage = { row: PromptMessageRow; body: Element[]; quote?: string }
 
@@ -18,6 +19,32 @@ const SUPPLEMENT_MS = 1500
 const RETYPE_MS = 2000
 const MAX_SUPPLEMENT_MS = 10_000
 const INTERJECTION_MS = 15_000
+
+// 每个队列只保留最近活跃的私聊间隔，不记录正文。长时间离开后重新采样。
+function privatePace() {
+  const windowSize = 12
+  const samples = new Map<string, { last: number; gaps: number[] }>()
+  return (key: string, now: number, baseMs: number, continuing: boolean) => {
+    const old = samples.get(key)
+    const gaps = old && now - old.last < 30 * 60_000 ? old.gaps : []
+    if (old) {
+      const gap = now - old.last
+      if (continuing && gap >= 250 && gap <= 20_000) {
+        gaps.push(gap)
+        if (gaps.length > windowSize) gaps.shift()
+      }
+      samples.delete(key)
+    }
+    samples.set(key, { last: now, gaps })
+    if (samples.size > 512) samples.delete(samples.keys().next().value!)
+    if (gaps.length < 3) return 1
+    // 取近期间隔的上四分位，给下一句留半秒余量，避免一次停顿拉高平均值。
+    const typical = [...gaps].sort((a, b) => a - b)[Math.floor((gaps.length - 1) * 0.75)]
+    // 从配置的基础停顿逐步过渡到实测间隔，避免刚连发几条就大幅缩短等待。
+    const target = Math.max(1000, Math.min(15_000, typical + 500))
+    return 1 + (target / baseMs - 1) * (gaps.length / windowSize)
+  }
+}
 
 function isCorrection(text: string) {
   const body = text.replace(/^(?:\s|@\S+\s*)+/u, '')
@@ -66,6 +93,7 @@ export function createTurnQueue({
   const { groupRefs, groupEngagedRun, groupInterjects, groupMusts } = groups
   const activeBatches = new WeakMap<object, any>()
   const privateIds = new Map<string, number>()
+  const pace = privatePace()
 
   function groupAuthorization(batch, chatId) {
     if (!batch.sceneScope) return {}
@@ -380,16 +408,29 @@ export function createTurnQueue({
       scheduleGroup(chat.chatId, pending.get(chat.chatId))
       return
     }
+    const wait = chat.kind === 'private' ? getConfig().chat.inputWait ?? defaultInputWait : defaultInputWait
+    if (wait.mode === 'off') {
+      // 先使旧分类结果失效，仍由同一队列处理串行、忙碌和撤回。
+      p.utterances.clear()
+      p.readyAt = received
+      scheduleGroup(id, pending.get(id))
+      return
+    }
+    const baseMs = wait.quietSec * 1000
     const previous = p.utterances.get(senderId)
+    // 仅学习同一人连续输入的间隔，排除等待机器人回复、阅读回复的时间。
+    const scale = chat.kind === 'private' && wait.mode === 'adaptive' && latest
+      ? pace(JSON.stringify([id, uid]), received, baseMs, Boolean(previous || (related && !dispatching)))
+      : 1
     const text = [previous?.text, latest].filter(Boolean).join('\n').slice(-240)
     const shortFragment = /^\p{Script=Han}{1,4}$/u.test(latest)
     const shortRun = shortFragment ? (previous?.shortRun || 0) + 1 : 0
     const explicitEnding =
       /[。！？!?～~了啦吗呢吧呀嘛哦喔哟哈啊的]$/u.test(latest) ||
       /^(好的?|收到|谢谢|明白|可以|没错|嗯嗯?)$/u.test(latest)
-    const incomplete = received + 15_000
+    const incomplete = received + Math.max(1000, Math.min(30_000, Math.round(wait.incompleteSec * 1000 * scale)))
     const fragmentRun = shortRun >= 3 && !explicitEnding
-    const quietUntil = received + 5000
+    const quietUntil = received + Math.max(1000, Math.min(15_000, Math.round(baseMs * scale)))
 
     const awaitingCaption = extra.forwardCaption !== undefined && !latest
     const state = { text, shortRun, readyAt: latest ? quietUntil : received }
@@ -423,11 +464,11 @@ export function createTurnQueue({
         const score = await classify(text, current, getConfig().github)
         if (!current() || score === undefined) return
         const tail =
-          previous && shortFragment && !explicitEnding && score >= 0.8
+          previous && shortFragment && !explicitEnding && score >= wait.threshold
             ? await classify(latest, current, getConfig().github)
             : score
         if (!current() || tail === undefined) return
-        state.readyAt = Math.min(score, tail) < 0.8 ? incomplete : quietUntil
+        state.readyAt = Math.min(score, tail) < wait.threshold ? incomplete : quietUntil
         log.debug?.(`连发判断 ${chat.chatId}：完整度 ${Math.min(score, tail).toFixed(3)}`)
         if (
           state.readyAt <= Date.now() &&

@@ -96,6 +96,7 @@ import { stickerPages } from '../../packages/modules/stickers/web/client.ts'
 import { songPages } from '../../packages/modules/song/web/client.ts'
 import { Backup, LocalApi, Security } from '../tabs/system/system.ts'
 import { ArchiveBox } from '../tabs/system/ArchiveBox.tsx'
+import { MessageFeed } from '../tabs/system/MessageFeed.tsx'
 import { voicePages } from '../../packages/modules/voice/web/client.ts'
 
 function usePanelSubview(key: string, fallback: string, alternatives: string[]) {
@@ -119,6 +120,7 @@ function usePanelSubview(key: string, fallback: string, alternatives: string[]) 
 const nativePages = {
   global: GlobalAccess,
   archive: ArchiveBox,
+  messages: MessageFeed,
   overview: Overview,
   manage: Manage,
   bots: Bots,
@@ -545,8 +547,8 @@ function AurabotPage() {
     'services',
   ])
   const [memoryView, pickMemoryView] = usePanelSubview('aurabot.memory-view', 'person', [
+    'chats', 'timeline',
     'entries',
-    'sharing',
   ])
   const [botScopes, setBotScopes] = useState({} as Record<string, string>)
   const [pendingBotScopes, setPendingBotScopes] = useState({} as Record<string, string[]>)
@@ -630,6 +632,19 @@ function AurabotPage() {
         timer = null
       }
     }
+    let accessRetries = 0
+    const retryLater = (failure, bootstrapping = false) => {
+      // 重装时宿主可能短暂恢复会话。持续拒绝时停止轮询，保留手动重试。
+      const denied = failure.code === 'AUTH'
+      if (denied && accessRetries++ >= 2) {
+        setBootErr(failure)
+        return
+      }
+      if (!denied && (!bootstrapping || Date.now() - started >= 12000))
+        setBootErr(failure)
+      timer = setTimeout(attempt, delay)
+      delay = Math.min(delay * 2, 4000)
+    }
     const attempt = async () => {
       if (stopped) return
       const r = await sharedPanelGet('/panel/bootstrap', {
@@ -638,15 +653,10 @@ function AurabotPage() {
       })
       if (stopped) return
       if (!r || r.ok === false) {
-        if (r?.code === 'AUTH' || Date.now() - started >= 12000)
-          setBootErr({
-            code: r?.code || 'CONNECT',
-            message: r?.message || '暂时连不上插件',
-          })
-        if ((r && r.code) === 'AUTH') return
-        timer = setTimeout(attempt, delay)
-        delay = Math.min(delay * 2, 4000)
-        return
+        return retryLater({
+          code: r?.code || 'CONNECT',
+          message: r?.message || '暂时连不上插件',
+        }, true)
       }
       if (r.bootId && /^1\./.test(r.version)) {
         if (!openV1(r)) setBootErr({ code: 'STALE', message: 'V1 已启动，请强制刷新以加载旧版界面。' })
@@ -657,21 +667,19 @@ function AurabotPage() {
       const [sr, cr] = await Promise.all([reload(), loadConfigDraft()])
       if (stopped) return
       if (!sr || sr.ok === false || !cr || cr.ok === false) {
-        const failed = !sr || sr.ok === false ? sr : cr
-        setBootErr({
+        const failed = cr?.code === 'AUTH' || (sr && sr.ok !== false) ? cr : sr
+        return retryLater({
           code: failed?.code || (!sr || sr.ok === false ? 'STATE' : 'CONFIG'),
           message: failed?.message,
         })
-        if (failed?.code === 'AUTH') return
-        timer = setTimeout(attempt, delay)
-        delay = Math.min(delay * 2, 4000)
-        return
       }
       setBootErr(null)
       setReady(true)
     }
     retryRef.current = () => {
       clear()
+      setBootErr(null)
+      accessRetries = 0
       delay = 400
       attempt()
     }
@@ -1152,19 +1160,20 @@ function AurabotPage() {
 
   const commandEditName = String(tab).startsWith('cmd:') ? tab.slice(4) : ''
   const debugRoute = /^tool-debug:(overview|manage):([^:]+):(.+)$/.exec(String(tab))
-  const navTabId = commandEditName || tab === 'commands' || debugRoute ? 'manage' : tab
+  const navTabId = commandEditName || tab === 'commands' || debugRoute ? 'manage'
+    : tab
 
   if (!ready || !st || !draft) {
     const hintMap = {
       TIMEOUT: '连接插件用时较长，正在重新读取。',
       BOOTSTRAPPING: '插件正在启动：核心还没就绪，会自动重试。',
       CONNECT: bootErr?.message || '暂时连不上插件，请检查 Harness 连接。',
-      AUTH: '权限受限：当前身份没有打开 Aurabot 面板的权限。',
+      AUTH: bootErr?.message || '请检查 DSH 会话后重试。',
       STATE: bootErr?.message || '暂时读不到插件状态。',
       CONFIG: bootErr?.message || '暂时读不到插件配置。',
     }
     const hint = bootErr ? hintMap[bootErr.code] || bootErr.message || '暂时连不上插件' : ''
-    const canRetry = Boolean(bootErr && bootErr.code !== 'AUTH' && retryRef.current)
+    const canRetry = Boolean(bootErr && retryRef.current)
     const shellTabs = TABS
     const shellCur = shellTabs.find((t) => t.id === navTabId) || shellTabs[0]
     return (
@@ -1186,7 +1195,7 @@ function AurabotPage() {
               <h1>AuraBot</h1>
               <p>
                 <i data-state={bootErr ? 'err' : ''} aria-hidden />
-                {(bootErr ? '还没就绪' : '读取中') + ' · 正在读取面板…'}
+                {bootErr?.code === 'AUTH' ? '面板读取失败' : (bootErr ? '还没就绪' : '读取中') + ' · 正在读取面板…'}
               </p>
             </div>
           </section>
@@ -1202,7 +1211,7 @@ function AurabotPage() {
                 ) : null}
                 <span className="ab-muted ab-small">
                   {bootErr.code === 'AUTH'
-                    ? '请联系宿主管理员确认权限。'
+                    ? '面板沿用 DSH 登录状态，无需单独登录 AuraBot。'
                     : '会自动重试，也可以点「重试」马上再试一次。'}
                 </span>
               </Fragment>
@@ -1589,6 +1598,7 @@ function AurabotPage() {
     String(tab).startsWith('new-bot:') &&
     mods.find((m) => m.id === tab.slice(8) && m.kind === 'adapter')
   if (newAdapter) tabs.push({ id: tab, label: newAdapter.name, navGroup: 'adapters' })
+  const sandboxUrl = boot.pages?.find(p => p.path === '/sandbox' && p.moduleId === 'adapter-sandbox')?.url
   const pageTabs = (boot.pages || [])
     .filter((p) =>
       mods.some(
@@ -1600,7 +1610,7 @@ function AurabotPage() {
       id: 'page:' + p.path,
       label: p.name,
       page: p,
-      navGroup: 'platform',
+      navGroup: isLocalSandboxPage(p) ? 'adapters' : 'platform',
     }))
   tabs.splice(
     tabs.findIndex((t) => t.id === 'logs'),
@@ -1739,6 +1749,13 @@ function AurabotPage() {
     }
   })
   const selected = navTabs.find((t) => t.id === curTab.id)!
+  const pairs = [
+    [['character', '人格'], ['ext:group-roles', '人格分配']],
+    [['stickers', '表情包'], ['ext:gallery', '图库']],
+    [['security', '安全防护'], ['ext:outbound-filter', '输出关键词审查']],
+  ].filter(pair => pair.every(([id]) => navTabs.some(t => t.id === id)))
+  const sidebarTabs = navTabs.filter(t => !pairs.some(pair => pair[1][0] === t.id))
+  const relatedTabs = pairs.find(pair => pair.some(([id]) => curTab.id === id))
   const pageTitle = commandEditName
     ? '指令管理 · ' + commandEditName
     : debugRoute
@@ -1746,8 +1763,8 @@ function AurabotPage() {
       : selected.pageTitle
   const showCrumbTitle = curTab.page || ['overview', 'market'].includes(pageId)
   const group =
-    selected.page ||
-    ['overview', 'global', 'archive', 'logs', 'database'].includes(selected.id)
+    (selected.page && !isLocalSandboxPage(selected.page)) ||
+    ['overview', 'global', 'archive', 'messages', 'logs', 'database'].includes(selected.id)
       ? { label: '工作台' }
       : navGroupOf(selected)
   const voiceExtensions =
@@ -1782,9 +1799,8 @@ function AurabotPage() {
       'notice',
       'approvalTimeoutSec',
       'approvalViaChat',
-      'delegateAdminHost',
       'delegatedTaskMinutes',
-      'subagentBackground',
+      'timeZone',
     ],
     group: ['chatRooms', 'group', 'chat', 'files', 'forward', 'media'],
     model: ['chatModels', 'chatEfforts', 'runtimeProfiles'],
@@ -1886,7 +1902,6 @@ function AurabotPage() {
 
   const toggleRuntime = (key: 'enabled' | 'debug', v: boolean) =>
     key === 'enabled' ? quickToggle('enabled', v) : toggleRun('debug', v)
-  const isSandboxPage = Boolean(curTab.page && isLocalSandboxPage(curTab.page))
   const renderTabMark = (t) => {
     const mod = mods.find((m) => m.id === (t.page?.moduleId || t.ext || pagePlugin(t.id)))
     const instance = mod?.instances?.find((row) => row.id === t.instance)
@@ -1949,7 +1964,6 @@ function AurabotPage() {
       data-scheme={resolvedKey(appearance, systemDark, boot?.themes)}
       data-accent={appearance.accent}
       data-saved={savedAt && !dirty ? '' : undefined}
-      data-sandbox={isSandboxPage ? '' : undefined}
       data-reduced-motion={appearance.reducedMotion ? '' : undefined}
     >
       {boot?.themes && <style>{Object.entries(boot.themes).map(paletteCss).join('\n')}</style>}
@@ -1998,8 +2012,8 @@ function AurabotPage() {
         navigation={
           <NavBar
             tour={showTour ? tourSection(tourStep) : null}
-            tabs={navTabs}
-            cur={selected}
+            tabs={sidebarTabs}
+            cur={relatedTabs ? sidebarTabs.find(t => t.id === relatedTabs[0][0])! : selected}
             go={go}
             mods={mods}
             rename={rename}
@@ -2126,7 +2140,7 @@ function AurabotPage() {
                     <span className="ab-debug-name">{debugRoute[3]}</span>
                   </>
                 ) : (
-                  pageTitle
+                  relatedTabs ? relatedTabs[0][1] : pageTitle
                 )}
               </h2>
               {pageMod && (
@@ -2144,6 +2158,13 @@ function AurabotPage() {
               )}
             </div>
           )}
+          {relatedTabs && <div className="ab-market-tabs" role="tablist" aria-label={relatedTabs[0][1] + '设置'}>
+            {relatedTabs.map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={curTab.id === id}
+                className={'ab-market-tab' + (curTab.id === id ? ' on' : '')}
+                onClick={() => { if (curTab.id !== id) void go(id) }}>{label}</button>
+            ))}
+          </div>}
           {!curTab.page && !commandEditName && !debugRoute && (
             <div className="ab-capabilities">
               <CapabilityNotice
@@ -2282,7 +2303,10 @@ function AurabotPage() {
             <PluginUsage
               usage={(pageMod || newAdapter).usage}
               extra={
-                pageMod?.id === 'adapter-onebot' && (selectedInstance ? selectedInstance.config : cfg.ext?.[pageMod.id])?.connectionMode === 'notrainmeow' ? (
+                pageMod?.id === 'server-satori' ? (
+                  sandboxUrl ? <p>本机接入地址 <code>{new URL('/satori/v1', sandboxUrl).href}</code></p>
+                    : <p>请先启动聊天沙盒以获取本机接入地址。</p>
+                ) : pageMod?.id === 'adapter-onebot' && (selectedInstance ? selectedInstance.config : cfg.ext?.[pageMod.id])?.connectionMode === 'notrainmeow' ? (
                   <NotRainMeowUsageLink
                     running={Boolean(pageMod.running)}
                     statusKey={
@@ -2308,7 +2332,7 @@ function AurabotPage() {
                     setCommandReturnTab(curTab.id)
                     go('cmd:' + cmdName)
                   }}
-                  navTabs={navTabs}
+                  navTabs={sidebarTabs}
                   markTab={renderTabMark}
                   activeBotScope={activeBotScope}
                   lastSyncAt={lastSyncAt}
@@ -2327,6 +2351,7 @@ function AurabotPage() {
                   appearance={appearance}
                   systemDark={systemDark}
                   changeAppearance={changeAppearance}
+                  dirty={dirty}
                   reloadAccounts={reloadAccounts}
                   adapterId={newAdapter?.id}
                   instance={curTab.instance}

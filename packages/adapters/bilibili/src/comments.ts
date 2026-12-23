@@ -1,3 +1,4 @@
+import { emitAdapterMessage } from '../../../../src/core/message/satori/event.ts'
 import { DeliveryError } from '../../../../src/core/bot/delivery.ts'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -98,7 +99,7 @@ export function commentChannel(options: {
     }
     if (!record.run(channel, rpid, oid, root).changes) return
     try {
-      runtime.emitMessage({
+      emitAdapterMessage(runtime, {
         type: 'channel',
         channelId: channel,
         messageId: rpid,

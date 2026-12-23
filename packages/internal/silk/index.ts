@@ -9,7 +9,7 @@ import type { SilkAudioResult, SilkCodec } from './types.ts'
 
 const codecs = new WeakMap<PluginContext, SilkCodec>()
 
-function runCodec(
+export function runCodec(
   operation: 'encode' | 'decode',
   audio: ArrayBufferView | ArrayBuffer,
   rate: number,

@@ -10,6 +10,28 @@ import { createMemoryStore } from '../../packages/modules/memory/engine/index.ts
 import { normalize } from '../../src/core/config/index.ts'
 import { cleanupDir } from '../helpers/cleanup.js'
 
+test('会话选择器能找到第 101 个群，区分平台、机器人、群聊与私聊', () => {
+  const directory = createIdentityDirectory(() => '', () => ({}))
+  const scope = { platform: 'qq', botId: 'one' }
+  directory.publish(Array.from({ length: 101 }, (_, i) => ({
+    key: { ...scope, kind: 'group', id: String(i + 1) },
+    patch: { name: '群' + (i + 1) },
+  })))
+  directory.publish([
+    { key: { ...scope, kind: 'user', id: '101' }, patch: { name: '管理员' } },
+    { key: { ...scope, kind: 'private', id: '101' }, patch: {} },
+    { key: { ...scope, botId: 'two', kind: 'group', id: '102' }, patch: {} },
+    { key: { ...scope, platform: 'other', kind: 'group', id: '103' }, patch: {} },
+  ])
+  const groups = directory.conversationTargets('qq', 'one', true)
+  assert.equal(groups.size, 101)
+  assert.equal(groups.get('group:101').name, '群101')
+  const all = directory.conversationTargets('qq', '', false)
+  assert.equal(all.size, 103)
+  assert.equal(all.get('private:101').name, '管理员')
+  assert.equal(all.get('group:102').name, '102')
+})
+
 test('user.channelId 记录共同群组、去重、跨平台/跨机器人隔离且重启持久化', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'aurabot-user-channels-'))
   const identityPath = join(dir, 'identity.sqlite')
@@ -173,7 +195,7 @@ test('旧版 SQLite 库缺少 channelId 列时自动补列并返回空数组', a
   )
 })
 
-test('personaPerson 与 lookupPerson 附带用户共同群组 channelId 且遵守跨群隐私边界', () => {
+test('人物面板可见共同群组，模型工具不披露群列表', () => {
   const dir = mkdtempSync(join(tmpdir(), 'aurabot-card-channels-'))
   const OWNER = '100001'
   const ALICE = '200002'
@@ -227,15 +249,15 @@ test('personaPerson 与 lookupPerson 附带用户共同群组 channelId 且遵�
       { kind: 'private', userId: OWNER, chatId: `private:${OWNER}#qq/bot-a` },
       ALICE,
     )
-    assert.deepEqual(ownerRes.channelId, ['g1', 'g2'])
-    assert.match(ownerRes.message, /共同群组：g1、g2/)
+    assert.equal(ownerRes.channelId, undefined)
+    assert.doesNotMatch(ownerRes.message, /共同群组|爱酱/)
 
     const selfRes = memory.lookupPerson(
       { kind: 'private', userId: ALICE, chatId: `private:${ALICE}#qq/bot-a` },
       ALICE,
     )
-    assert.deepEqual(selfRes.channelId, ['g1', 'g2'])
-    assert.match(selfRes.message, /共同群组：g1、g2/)
+    assert.equal(selfRes.channelId, undefined)
+    assert.doesNotMatch(selfRes.message, /共同群组/)
 
     const groupRes = memory.lookupPerson(
       { kind: 'group', userId: '999999', chatId: 'group:g1#qq/bot-a' },
